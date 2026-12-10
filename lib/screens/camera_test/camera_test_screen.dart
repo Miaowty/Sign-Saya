@@ -429,33 +429,25 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
+                        padding: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
                           color: Colors.black54,
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(22),
                           border: Border.all(color: Colors.white24),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(
-                              Icons.videocam_rounded,
-                              color: AppColors.guideBorder,
-                              size: 18,
+                            _buildModePillButton(
+                              label: 'Auto-Detect',
+                              selected: _autoDetectMode,
+                              onTap: _enableAutoDetect,
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              _isLiveMode
-                                  ? 'Live Camera Testing'
-                                  : 'Practice Mode',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13,
-                              ),
+                            const SizedBox(width: 4),
+                            _buildModePillButton(
+                              label: 'Target Sign',
+                              selected: !_autoDetectMode,
+                              onTap: () => _selectSign(_selectedSign),
                             ),
                           ],
                         ),
@@ -481,83 +473,53 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 48,
-                    child: ListView.builder(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: SignsDataset.allSigns.length + 1,
-                      itemBuilder: (ctx, index) {
-                        if (index == 0) {
+                  if (!_autoDetectMode) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 48,
+                      child: ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: SignsDataset.allSigns.length,
+                        itemBuilder: (ctx, index) {
+                          final sign = SignsDataset.allSigns[index];
+                          final isSelected = sign.id == _selectedSign.id;
                           return Padding(
                             padding: const EdgeInsets.only(right: 8.0),
                             child: ChoiceChip(
                               label: Text(
-                                'Auto',
+                                sign.symbol,
                                 style: TextStyle(
                                   color:
-                                      _autoDetectMode
+                                      isSelected
                                           ? Colors.white
                                           : Colors.white70,
                                   fontWeight: FontWeight.w800,
-                                  fontSize: 14,
+                                  fontSize: 16,
                                 ),
                               ),
-                              selected: _autoDetectMode,
-                              selectedColor: AppColors.secondary,
+                              selected: isSelected,
+                              selectedColor: AppColors.primary,
                               backgroundColor: Colors.black45,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
                                 side: BorderSide(
                                   color:
-                                      _autoDetectMode
-                                          ? AppColors.secondary
+                                      isSelected
+                                          ? AppColors.primary
                                           : Colors.white24,
                                 ),
                               ),
                               onSelected: (selected) {
-                                if (selected) _enableAutoDetect();
+                                if (selected) {
+                                  _selectSign(sign);
+                                }
                               },
                             ),
                           );
-                        }
-                        final sign = SignsDataset.allSigns[index - 1];
-                        final isSelected =
-                            !_autoDetectMode && sign.id == _selectedSign.id;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8.0),
-                          child: ChoiceChip(
-                            label: Text(
-                              sign.symbol,
-                              style: TextStyle(
-                                color:
-                                    isSelected ? Colors.white : Colors.white70,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 16,
-                              ),
-                            ),
-                            selected: isSelected,
-                            selectedColor: AppColors.primary,
-                            backgroundColor: Colors.black45,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              side: BorderSide(
-                                color:
-                                    isSelected
-                                        ? AppColors.primary
-                                        : Colors.white24,
-                              ),
-                            ),
-                            onSelected: (selected) {
-                              if (selected) {
-                                _selectSign(sign);
-                              }
-                            },
-                          ),
-                        );
-                      },
+                        },
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -594,6 +556,31 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModePillButton({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.secondary : Colors.transparent,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? Colors.white : Colors.white70,
+            fontWeight: FontWeight.w700,
+            fontSize: 12,
+          ),
         ),
       ),
     );
