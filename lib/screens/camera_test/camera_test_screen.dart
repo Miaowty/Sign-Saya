@@ -310,7 +310,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                       ? CameraPreview(_cameraService.controller!)
                       : _buildPreviewPlaceholder()),
             ),
-            if (_latestHandsLandmarks.isNotEmpty)
+            if (platformPreview == null && _latestHandsLandmarks.isNotEmpty)
               Positioned.fill(
                 child: IgnorePointer(
                   child: CustomPaint(

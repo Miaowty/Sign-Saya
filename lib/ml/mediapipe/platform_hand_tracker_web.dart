@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:math' as math;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/widgets.dart';
@@ -7,6 +8,7 @@ import 'package:mediapipe_vision/mediapipe_vision.dart';
 import 'package:web/web.dart' as web;
 
 import '../hand_tracker.dart';
+import 'hand_landmark_painter.dart';
 import 'mediapipe_hand_tracker.dart';
 
 int _nextWebViewId = 0;
@@ -27,32 +29,61 @@ String? platformTrackerStatusDetailImpl(HandTracker tracker) {
   return null;
 }
 
-/// Browser [HandTracker] using a single `getUserMedia` `<video>` element shared
-/// between the full-screen preview and `mediapipe_vision` self-hosted WASM.
+/// Browser [HandTracker] using a single `getUserMedia` `<video>` and a sibling
+/// `<canvas>` inside the same DOM container with identical intrinsic resolution
+/// (`videoWidth x videoHeight`) and identical CSS (`object-fit: cover` +
+/// `scaleX(-1)`), guaranteeing pixel-exact landmark alignment in every viewport.
 class WebMediapipeHandTracker implements HandTracker {
   WebMediapipeHandTracker() : _viewType = 'sign-saya-webcam-${_nextWebViewId++}' {
+    _container = web.HTMLDivElement()
+      ..style.position = 'relative'
+      ..style.width = '100%'
+      ..style.height = '100%'
+      ..style.overflow = 'hidden'
+      ..style.backgroundColor = '#000';
+
     _video = web.HTMLVideoElement()
       ..muted = true
       ..playsInline = true
       ..autoplay = true
+      ..style.position = 'absolute'
+      ..style.top = '0'
+      ..style.left = '0'
       ..style.width = '100%'
       ..style.height = '100%'
       ..style.objectFit = 'cover'
       ..style.transform = 'scaleX(-1)';
 
+    _overlay = web.HTMLCanvasElement()
+      ..style.position = 'absolute'
+      ..style.top = '0'
+      ..style.left = '0'
+      ..style.width = '100%'
+      ..style.height = '100%'
+      ..style.objectFit = 'cover'
+      ..style.transform = 'scaleX(-1)'
+      ..style.pointerEvents = 'none';
+
+    _container
+      ..append(_video)
+      ..append(_overlay);
+
     ui_web.platformViewRegistry.registerViewFactory(
       _viewType,
-      (int viewId) => _video,
+      (int viewId) => _container,
     );
   }
 
   final String _viewType;
   final MediapipeHandLandmarkerRunner _runner = MediapipeHandLandmarkerRunner();
+  late final web.HTMLDivElement _container;
   late final web.HTMLVideoElement _video;
+  late final web.HTMLCanvasElement _overlay;
 
   HandTrackingAvailability _availability = HandTrackingAvailability.ready;
   String? _statusDetail = 'Starting camera & MediaPipe...';
   web.MediaStream? _mediaStream;
+  StreamSubscription<HandFrame>? _drawSub;
   Timer? _pumpTimer;
   bool _running = false;
   bool _inFlight = false;
@@ -78,12 +109,64 @@ class WebMediapipeHandTracker implements HandTracker {
     );
   });
 
+  void _drawOverlay(HandFrame frame) {
+    final w = _video.videoWidth;
+    final h = _video.videoHeight;
+    if (w <= 0 || h <= 0) return;
+
+    if (_overlay.width != w || _overlay.height != h) {
+      _overlay.width = w;
+      _overlay.height = h;
+    }
+
+    final ctx = _overlay.getContext('2d') as web.CanvasRenderingContext2D?;
+    if (ctx == null) return;
+    ctx.clearRect(0, 0, w, h);
+
+    if (frame.hands.isEmpty) return;
+
+    // Scale stroke/dot size proportionally to native video resolution so it
+    // stays crisp across 480p, 720p, and 1080p webcams.
+    final unit = math.max(w, h) / 720.0;
+    ctx.lineWidth = 4.0 * unit;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#14B8A6'.toJS;
+
+    for (final hand in frame.hands) {
+      final pts = hand.imageLandmarks;
+      if (pts.length != 21) continue;
+
+      ctx.beginPath();
+      for (final (a, b) in kHandSkeletonConnections) {
+        ctx.moveTo(pts[a].x * w, pts[a].y * h);
+        ctx.lineTo(pts[b].x * w, pts[b].y * h);
+      }
+      ctx.stroke();
+
+      for (var i = 0; i < pts.length; i++) {
+        final x = pts[i].x * w;
+        final y = pts[i].y * h;
+        final isTip = i == 4 || i == 8 || i == 12 || i == 16 || i == 20;
+        final r = (isTip ? 7.0 : 5.0) * unit;
+
+        ctx.beginPath();
+        ctx.fillStyle = '#FFFFFF'.toJS;
+        ctx.arc(x, y, r + 2.0 * unit, 0, math.pi * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.fillStyle = '#F59E0B'.toJS;
+        ctx.arc(x, y, r, 0, math.pi * 2);
+        ctx.fill();
+      }
+    }
+  }
+
   @override
   Future<void> start() async {
     if (_disposed || _running) return;
     _running = true;
 
-    // 1. Open webcam first so the user sees live video immediately.
     try {
       final constraints = web.MediaStreamConstraints(
         video: <String, Object>{
@@ -111,7 +194,6 @@ class WebMediapipeHandTracker implements HandTracker {
       return;
     }
 
-    // 2. Initialize MediaPipe Hand Landmarker (self-hosted WASM + bundled model).
     _statusDetail = 'Loading MediaPipe hand model...';
     final status = await _runner.open();
     if (_disposed || !_running) return;
@@ -123,8 +205,8 @@ class WebMediapipeHandTracker implements HandTracker {
 
     _availability = HandTrackingAvailability.ready;
     _statusDetail = null;
+    _drawSub = _runner.frames.listen(_drawOverlay);
 
-    // 3. Pump browser video frames at ~15 FPS; MediaPipe drops excess frames.
     _pumpTimer = Timer.periodic(
       const Duration(milliseconds: 66),
       (_) => _captureFrame(),
@@ -174,6 +256,8 @@ class WebMediapipeHandTracker implements HandTracker {
     _running = false;
     _pumpTimer?.cancel();
     _pumpTimer = null;
+    await _drawSub?.cancel();
+    _drawSub = null;
     _stopTracks(_mediaStream);
     _mediaStream = null;
     _video.srcObject = null;
