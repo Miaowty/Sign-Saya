@@ -18,21 +18,59 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Interactive sign language learning app with on-device hand tracking, Duolingo-style practice loops, and transparent form-similarity feedback.">
+  <meta name="theme-color" content="#2D5016">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="sign_saya">
+  <meta name="apple-mobile-web-app-title" content="Sign Saya">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>sign_saya</title>
+  <title>Sign Saya — Learn Sign Language with Your Camera</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #F8FAFC;
+    }
+    #loading-shell {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: #2D5016;
+    }
+    #loading-shell .spinner {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 4px solid rgba(45, 80, 22, 0.2);
+      border-top-color: #2D5016;
+      animation: sign-saya-spin 0.9s linear infinite;
+    }
+    @keyframes sign-saya-spin {
+      to { transform: rotate(360deg); }
+    }
+    #loading-shell p {
+      margin: 0;
+      font-size: 15px;
+    }
+  </style>
 </head>
 <body>
+  <div id="loading-shell">
+    <div class="spinner"></div>
+    <p>Loading Sign Saya...</p>
+  </div>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

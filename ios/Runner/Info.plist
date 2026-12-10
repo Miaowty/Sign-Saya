@@ -6,6 +6,8 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Sign Saya</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Sign Saya uses your camera on-device to compare your handshape against reference poses during sign practice. Images never leave your device.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
