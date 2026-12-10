@@ -50,6 +50,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   late ReferencePoseRepository _poseRepository;
 
   bool _isCameraReady = false;
+  bool _isTrackerStarting = false;
   MatchResult? _matchResult;
   List<Landmark2D>? _latestImageLandmarks;
   ReferencePose? _savedReferencePose;
@@ -68,6 +69,8 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
 
   bool get _isLiveMode => _isTrackerReady && _activeReferencePose != null;
 
+  Widget? get _trackerPreview => buildPlatformTrackerPreview(_handTracker);
+
   @override
   void initState() {
     super.initState();
@@ -76,7 +79,9 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     _poseMatcher = widget.poseMatcher ?? const PoseMatcher();
     _poseRepository =
         widget.poseRepository ?? SharedPreferencesReferencePoseRepository();
-    if (widget.enableCameraPreview) {
+    // Only open CameraService when the tracker doesn't already own the webcam
+    // (avoids double getUserMedia contention on browsers).
+    if (widget.enableCameraPreview && _trackerPreview == null) {
       _initCamera();
     }
     if (_isTrackerReady) {
@@ -140,9 +145,15 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     }
   }
 
-  void _startTracking() {
-    _handTracker.start();
+  Future<void> _startTracking() async {
     _frameSubscription = _handTracker.frames.listen(_onFrame);
+    if (mounted) {
+      setState(() => _isTrackerStarting = true);
+    }
+    await _handTracker.start();
+    if (mounted) {
+      setState(() => _isTrackerStarting = false);
+    }
   }
 
   void _onFrame(HandFrame frame) {
@@ -234,29 +245,30 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     _frameSubscription?.cancel();
     _handTracker.stop();
     _handTracker.dispose();
-    if (widget.enableCameraPreview) {
+    if (widget.enableCameraPreview && _trackerPreview == null) {
       _cameraService.dispose();
     }
     super.dispose();
   }
 
   String get _statusMessage {
+    if (_isTrackerStarting) {
+      return platformTrackerStatusDetail(_handTracker) ??
+          'Starting hand tracking...';
+    }
     if (!_isLiveMode) {
+      if (_isTrackerReady) {
+        return _latestImageLandmarks != null
+            ? 'Hand detected — record a reference pose to score'
+            : 'Show your hand anywhere in view';
+      }
       return 'Follow the reference steps below';
     }
     final result = _matchResult;
     if (result == null) {
-      return 'Show your hand inside the guide box';
+      return 'Show your hand anywhere in view';
     }
     return result.passed ? 'Sign Matched' : 'Adjust your hand';
-  }
-
-  Color _getGuideBoxColor() {
-    final result = _matchResult;
-    if (!_isLiveMode || result == null) {
-      return AppColors.guideBorder;
-    }
-    return result.passed ? AppColors.success : AppColors.error;
   }
 
   Color _getStatusColor() {
@@ -264,11 +276,15 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     if (_isLiveMode && result != null) {
       return result.passed ? AppColors.success : AppColors.error;
     }
+    if (_latestImageLandmarks != null) {
+      return AppColors.success;
+    }
     return AppColors.textSecondary;
   }
 
   @override
   Widget build(BuildContext context) {
+    final platformPreview = _trackerPreview;
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
@@ -276,11 +292,13 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
           children: [
             Positioned.fill(
               child:
-                  widget.enableCameraPreview &&
-                          _isCameraReady &&
-                          _cameraService.controller != null
-                      ? CameraPreview(_cameraService.controller!)
-                      : _buildPreviewPlaceholder(),
+                  platformPreview != null
+                      ? platformPreview
+                      : (widget.enableCameraPreview &&
+                              _isCameraReady &&
+                              _cameraService.controller != null
+                          ? CameraPreview(_cameraService.controller!)
+                          : _buildPreviewPlaceholder()),
             ),
             if (_latestImageLandmarks != null)
               Positioned.fill(
@@ -292,51 +310,6 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                   ),
                 ),
               ),
-            Positioned.fill(
-              child: Center(
-                child: Container(
-                  width: 260,
-                  height: 320,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: _getGuideBoxColor(), width: 3),
-                    borderRadius: BorderRadius.circular(28),
-                  ),
-                  child: Stack(
-                    children: [
-                      Center(
-                        child: Opacity(
-                          opacity: 0.25,
-                          child: Icon(
-                            Icons.front_hand_rounded,
-                            size: 140,
-                            color: _getGuideBoxColor(),
-                          ),
-                        ),
-                      ),
-                      if (_isLiveMode && _matchResult != null)
-                        Positioned(
-                          bottom: 0,
-                          left: 0,
-                          right: 0,
-                          child: ClipRRect(
-                            borderRadius: const BorderRadius.vertical(
-                              bottom: Radius.circular(24),
-                            ),
-                            child: LinearProgressIndicator(
-                              value: _matchResult!.score,
-                              minHeight: 8,
-                              backgroundColor: Colors.transparent,
-                              valueColor: const AlwaysStoppedAnimation<Color>(
-                                AppColors.success,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
             Positioned(
               top: 12,
               left: 16,
