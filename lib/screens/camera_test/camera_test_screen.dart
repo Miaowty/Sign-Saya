@@ -190,7 +190,10 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     final hand = frame.hands.first;
 
     if (_autoDetectMode) {
-      final pred = _handshapeClassifier.predictBest(hand.worldLandmarks);
+      final pred = _handshapeClassifier.predictBest(
+        hand.worldLandmarks,
+        imageLandmarks: hand.imageLandmarks,
+      );
       if (pred == null) {
         _pendingPredictionId = null;
         _pendingPredictionStreak = 0;
@@ -263,6 +266,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
       result = _handshapeClassifier.evaluate(
         _selectedSign.id,
         hand.worldLandmarks,
+        imageLandmarks: hand.imageLandmarks,
       );
     }
 
@@ -671,7 +675,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
         ],
         const SizedBox(height: 10),
         const Text(
-          'Recognizes static ASL signs: A, B, C, D, F, I, L, O, S, U, V, W, Y, 3, 5, ILY — or tap any letter above to practice a specific sign.',
+          'Recognizes 23 static ASL signs: A, B, C, D, F, G, H, I, K, L, O, P, Q, R, S, U, V, W, X, Y, 3, 5, ILY.',
           style: TextStyle(
             fontSize: 12,
             color: AppColors.textSecondary,

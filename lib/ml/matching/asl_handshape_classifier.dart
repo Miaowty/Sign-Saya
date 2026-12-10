@@ -42,14 +42,20 @@ class AslHandshapeClassifier {
     'sign_d',
     'sign_e',
     'sign_f',
+    'sign_g',
+    'sign_h',
     'sign_i',
     'sign_k',
     'sign_l',
     'sign_o',
+    'sign_p',
+    'sign_q',
+    'sign_r',
     'sign_s',
     'sign_u',
     'sign_v',
     'sign_w',
+    'sign_x',
     'sign_y',
     'num_0',
     'num_1',
@@ -77,14 +83,20 @@ class AslHandshapeClassifier {
     'sign_c',
     'sign_d',
     'sign_f',
+    'sign_g',
+    'sign_h',
     'sign_i',
     'sign_k',
     'sign_l',
     'sign_o',
+    'sign_p',
+    'sign_q',
+    'sign_r',
     'sign_s',
     'sign_u',
     'sign_v',
     'sign_w',
+    'sign_x',
     'sign_y',
     'num_3',
     'num_5',
@@ -101,6 +113,7 @@ class AslHandshapeClassifier {
   /// Returns `null` when no candidate meets [minScore].
   HandshapePrediction? predictBest(
     List<Landmark3D> worldLandmarks, {
+    List<Landmark2D>? imageLandmarks,
     Iterable<String> candidateIds = autoDetectCandidates,
     double minScore = 0.78,
   }) {
@@ -111,7 +124,11 @@ class AslHandshapeClassifier {
     var secondScore = 0.0;
 
     for (final id in candidateIds) {
-      final result = evaluate(id, worldLandmarks);
+      final result = evaluate(
+        id,
+        worldLandmarks,
+        imageLandmarks: imageLandmarks,
+      );
       if (result == null) continue;
       if (result.score > bestScore) {
         if (bestScore >= 0) {
@@ -136,9 +153,13 @@ class AslHandshapeClassifier {
   }
 
   /// Evaluates [worldLandmarks] (21 MediaPipe 3D points) against the expected
-  /// geometric handshape for [signId]. Returns `null` if [signId] is not
-  /// supported by built-in static rules.
-  MatchResult? evaluate(String signId, List<Landmark3D> worldLandmarks) {
+  /// geometric handshape for [signId]. Optional [imageLandmarks] (normalized
+  /// screen-space 0..1 where +y is down) enables downward-pointing signs (P, Q).
+  MatchResult? evaluate(
+    String signId,
+    List<Landmark3D> worldLandmarks, {
+    List<Landmark2D>? imageLandmarks,
+  }) {
     if (worldLandmarks.length != 21) return null;
     final slug = _normalizeSlug(signId);
     if (!_supportedSlugs.contains(slug)) return null;
@@ -146,7 +167,11 @@ class AslHandshapeClassifier {
     final scale = _dist(worldLandmarks[0], worldLandmarks[9]);
     if (!scale.isFinite || scale <= 1e-6) return null;
 
-    final f = _HandFeatures.extract(worldLandmarks, scale);
+    final f = _HandFeatures.extract(
+      worldLandmarks,
+      scale,
+      imageLandmarks: imageLandmarks,
+    );
 
     switch (slug) {
       case 'sign_a':
@@ -197,9 +222,10 @@ class AslHandshapeClassifier {
         );
       case 'sign_d':
       case 'num_1':
+        final uprightPenalty = (f.isIndexSideways || f.isIndexDownward) ? 0.35 : 1.0;
         return _scoreSign(
           thumbScore: _scoreTuckedThumb(f),
-          indexScore: _scoreExtended(f.indexExt),
+          indexScore: _scoreExtended(f.indexExt) * uprightPenalty,
           middleScore: _scoreCurled(f.middleExt),
           ringScore: _scoreCurled(f.ringExt),
           pinkyScore: _scoreCurled(f.pinkyExt),
@@ -209,6 +235,104 @@ class AslHandshapeClassifier {
             FingerGroup.middle: 'Curl your middle finger down.',
             FingerGroup.ring: 'Curl your ring finger down.',
             FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_g':
+        final sidewaysScore = f.isIndexSideways ? 1.0 : 0.25;
+        return _scoreSign(
+          thumbScore: _scoreExtended(f.thumbExt),
+          indexScore: math.min(_scoreExtended(f.indexExt), sidewaysScore),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Hold your thumb parallel to your sideways index finger.',
+            FingerGroup.index: 'Point your index finger horizontally to the side.',
+            FingerGroup.middle: 'Curl your middle finger into your palm.',
+            FingerGroup.ring: 'Curl your ring finger into your palm.',
+            FingerGroup.pinky: 'Curl your pinky finger into your palm.',
+          },
+        );
+      case 'sign_h':
+        final sidewaysScore = f.isIndexSideways ? 1.0 : 0.25;
+        final togetherScore = _scoreClose(f.indexMiddleSpread, maxGood: 0.42);
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: math.min(_scoreExtended(f.indexExt), sidewaysScore),
+          middleScore: math.min(_scoreExtended(f.middleExt), togetherScore),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb over your curled ring finger.',
+            FingerGroup.index: 'Point your index and middle fingers sideways together.',
+            FingerGroup.middle: 'Keep your middle finger pressed beside your index finger.',
+            FingerGroup.ring: 'Curl your ring finger into your palm.',
+            FingerGroup.pinky: 'Curl your pinky finger into your palm.',
+          },
+        );
+      case 'sign_p':
+        final downScore = f.isIndexDownward ? 1.0 : 0.20;
+        return _scoreSign(
+          thumbScore: _scoreThumbBetweenIndexMiddle(f),
+          indexScore: math.min(_scoreExtended(f.indexExt), downScore),
+          middleScore: math.min(_scoreExtended(f.middleExt), downScore),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Place your thumb between your downward index and middle fingers.',
+            FingerGroup.index: 'Angle your hand so your index finger points downward.',
+            FingerGroup.middle: 'Extend your middle finger downward.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_q':
+        final downScore = f.isIndexDownward ? 1.0 : 0.20;
+        return _scoreSign(
+          thumbScore: _scoreExtended(f.thumbExt),
+          indexScore: math.min(_scoreExtended(f.indexExt), downScore),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Point your thumb downward beside your index finger.',
+            FingerGroup.index: 'Point your index finger downward.',
+            FingerGroup.middle: 'Curl your middle finger into your palm.',
+            FingerGroup.ring: 'Curl your ring finger into your palm.',
+            FingerGroup.pinky: 'Curl your pinky finger into your palm.',
+          },
+        );
+      case 'sign_r':
+        final uprightPenalty = (f.isIndexSideways || f.isIndexDownward) ? 0.35 : 1.0;
+        final crossedScore = _scoreClose(f.indexMiddleSpread, maxGood: 0.20);
+        return _scoreSign(
+          thumbScore: _scoreThumbLowTucked(f),
+          indexScore: math.min(_scoreExtended(f.indexExt), crossedScore) * uprightPenalty,
+          middleScore: math.min(_scoreExtended(f.middleExt), crossedScore) * uprightPenalty,
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb over your curled ring finger.',
+            FingerGroup.index: 'Cross your middle finger tightly over your index finger.',
+            FingerGroup.middle: 'Cross your middle finger tightly over your index finger.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_x':
+        final hookedIndex = _scoreRange(f.indexExt, 0.35, 0.72);
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: hookedIndex,
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb against your curled fingers.',
+            FingerGroup.index: 'Bend your index finger into a hook shape.',
+            FingerGroup.middle: 'Curl your middle finger tightly into your palm.',
+            FingerGroup.ring: 'Curl your ring finger tightly into your palm.',
+            FingerGroup.pinky: 'Curl your pinky finger tightly into your palm.',
           },
         );
       case 'sign_e':
@@ -258,10 +382,11 @@ class AslHandshapeClassifier {
           },
         );
       case 'sign_k':
+        final uprightPenalty = f.isIndexDownward ? 0.30 : 1.0;
         return _scoreSign(
           thumbScore: _scoreThumbBetweenIndexMiddle(f),
-          indexScore: _scoreExtended(f.indexExt),
-          middleScore: _scoreExtended(f.middleExt),
+          indexScore: _scoreExtended(f.indexExt) * uprightPenalty,
+          middleScore: _scoreExtended(f.middleExt) * uprightPenalty,
           ringScore: _scoreCurled(f.ringExt),
           pinkyScore: _scoreCurled(f.pinkyExt),
           hints: {
@@ -274,11 +399,12 @@ class AslHandshapeClassifier {
         );
       case 'sign_v':
       case 'num_2':
+        final uprightPenalty = (f.isIndexSideways || f.isIndexDownward) ? 0.35 : 1.0;
         final spreadScore = _scoreSpread(f.indexMiddleSpread, minGood: 0.42);
         return _scoreSign(
           thumbScore: _scoreThumbLowTucked(f),
-          indexScore: math.min(_scoreExtended(f.indexExt), spreadScore),
-          middleScore: math.min(_scoreExtended(f.middleExt), spreadScore),
+          indexScore: math.min(_scoreExtended(f.indexExt), spreadScore) * uprightPenalty,
+          middleScore: math.min(_scoreExtended(f.middleExt), spreadScore) * uprightPenalty,
           ringScore: _scoreCurled(f.ringExt),
           pinkyScore: _scoreCurled(f.pinkyExt),
           hints: {
@@ -290,11 +416,12 @@ class AslHandshapeClassifier {
           },
         );
       case 'sign_u':
-        final togetherScore = _scoreClose(f.indexMiddleSpread, maxGood: 0.38);
+        final uprightPenalty = (f.isIndexSideways || f.isIndexDownward) ? 0.35 : 1.0;
+        final togetherScore = _scoreRange(f.indexMiddleSpread, 0.18, 0.40);
         return _scoreSign(
           thumbScore: _scoreThumbLowTucked(f),
-          indexScore: math.min(_scoreExtended(f.indexExt), togetherScore),
-          middleScore: math.min(_scoreExtended(f.middleExt), togetherScore),
+          indexScore: math.min(_scoreExtended(f.indexExt), togetherScore) * uprightPenalty,
+          middleScore: math.min(_scoreExtended(f.middleExt), togetherScore) * uprightPenalty,
           ringScore: _scoreCurled(f.ringExt),
           pinkyScore: _scoreCurled(f.pinkyExt),
           hints: {
@@ -558,6 +685,8 @@ class _HandFeatures {
     required this.thumbToMiddlePip,
     required this.thumbToPinkyMcp,
     required this.indexMiddleSpread,
+    required this.isIndexSideways,
+    required this.isIndexDownward,
   });
 
   final double thumbExt;
@@ -570,8 +699,28 @@ class _HandFeatures {
   final double thumbToMiddlePip;
   final double thumbToPinkyMcp;
   final double indexMiddleSpread;
+  final bool isIndexSideways;
+  final bool isIndexDownward;
 
-  factory _HandFeatures.extract(List<Landmark3D> pts, double scale) {
+  factory _HandFeatures.extract(
+    List<Landmark3D> pts,
+    double scale, {
+    List<Landmark2D>? imageLandmarks,
+  }) {
+    final bool sideways;
+    final bool downward;
+    if (imageLandmarks != null && imageLandmarks.length == 21) {
+      final dx = (imageLandmarks[8].x - imageLandmarks[5].x).abs();
+      final dy = imageLandmarks[8].y - imageLandmarks[5].y; // +y is down
+      sideways = dx > dy.abs() * 1.15 && dx > 0.05;
+      downward = dy > 0.06 && dy > dx * 0.9;
+    } else {
+      final dx = (pts[8].x - pts[5].x).abs();
+      final dy = (pts[8].y - pts[5].y).abs();
+      sideways = dx > dy * 1.15;
+      downward = false;
+    }
+
     return _HandFeatures(
       thumbExt: _thumbExtension(pts, scale),
       indexExt: _fingerExtension(pts, 5, 6, 7, 8),
@@ -583,6 +732,8 @@ class _HandFeatures {
       thumbToMiddlePip: _dist(pts[4], pts[10]) / scale,
       thumbToPinkyMcp: _dist(pts[4], pts[17]) / scale,
       indexMiddleSpread: _dist(pts[8], pts[12]) / scale,
+      isIndexSideways: sideways,
+      isIndexDownward: downward,
     );
   }
 
