@@ -82,6 +82,7 @@ class AslHandshapeClassifier {
     'sign_b',
     'sign_c',
     'sign_d',
+    'sign_e',
     'sign_f',
     'sign_g',
     'sign_h',
@@ -336,19 +337,37 @@ class AslHandshapeClassifier {
           },
         );
       case 'sign_e':
-      case 'sign_s':
+        // Claw-curled fingers resting on top of the thumb tucked low across the palm.
+        final thumbUnderTips = _scoreClose(f.thumbToMiddleTip, maxGood: 0.52);
         return _scoreSign(
-          thumbScore: _scoreTuckedThumb(f),
+          thumbScore: math.min(_scoreTuckedThumb(f), thumbUnderTips),
+          indexScore: _scoreRange(f.indexExt, 0.22, 0.62),
+          middleScore: _scoreRange(f.middleExt, 0.22, 0.62),
+          ringScore: _scoreRange(f.ringExt, 0.22, 0.62),
+          pinkyScore: _scoreRange(f.pinkyExt, 0.22, 0.62),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb across your palm under your fingertips.',
+            FingerGroup.index: 'Curl your index fingertip down onto your thumb.',
+            FingerGroup.middle: 'Curl your middle fingertip down onto your thumb.',
+            FingerGroup.ring: 'Curl your ring fingertip down onto your thumb.',
+            FingerGroup.pinky: 'Curl your pinky fingertip down onto your thumb.',
+          },
+        );
+      case 'sign_s':
+        // Tight fist with thumb wrapped across the front of the curled fingers.
+        final thumbFront = _scoreClose(f.thumbToMiddlePip, maxGood: 0.55);
+        return _scoreSign(
+          thumbScore: math.min(_scoreTuckedThumb(f), thumbFront),
           indexScore: _scoreCurled(f.indexExt),
           middleScore: _scoreCurled(f.middleExt),
           ringScore: _scoreCurled(f.ringExt),
           pinkyScore: _scoreCurled(f.pinkyExt),
           hints: {
-            FingerGroup.thumb: 'Tuck your thumb across the front of your curled fingers.',
-            FingerGroup.index: 'Curl your index finger down.',
-            FingerGroup.middle: 'Curl your middle finger down.',
-            FingerGroup.ring: 'Curl your ring finger down.',
-            FingerGroup.pinky: 'Curl your pinky finger down.',
+            FingerGroup.thumb: 'Wrap your thumb across the front of your curled fingers.',
+            FingerGroup.index: 'Curl your index finger tightly into a fist.',
+            FingerGroup.middle: 'Curl your middle finger tightly into a fist.',
+            FingerGroup.ring: 'Curl your ring finger tightly into a fist.',
+            FingerGroup.pinky: 'Curl your pinky finger tightly into a fist.',
           },
         );
       case 'sign_f':
@@ -683,6 +702,7 @@ class _HandFeatures {
     required this.thumbToIndexTip,
     required this.thumbToIndexPip,
     required this.thumbToMiddlePip,
+    required this.thumbToMiddleTip,
     required this.thumbToPinkyMcp,
     required this.indexMiddleSpread,
     required this.isIndexSideways,
@@ -697,6 +717,7 @@ class _HandFeatures {
   final double thumbToIndexTip;
   final double thumbToIndexPip;
   final double thumbToMiddlePip;
+  final double thumbToMiddleTip;
   final double thumbToPinkyMcp;
   final double indexMiddleSpread;
   final bool isIndexSideways;
@@ -730,6 +751,7 @@ class _HandFeatures {
       thumbToIndexTip: _dist(pts[4], pts[8]) / scale,
       thumbToIndexPip: _dist(pts[4], pts[6]) / scale,
       thumbToMiddlePip: _dist(pts[4], pts[10]) / scale,
+      thumbToMiddleTip: _dist(pts[4], pts[12]) / scale,
       thumbToPinkyMcp: _dist(pts[4], pts[17]) / scale,
       indexMiddleSpread: _dist(pts[8], pts[12]) / scale,
       isIndexSideways: sideways,

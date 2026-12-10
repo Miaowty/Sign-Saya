@@ -675,7 +675,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
         ],
         const SizedBox(height: 10),
         const Text(
-          'Recognizes 23 static ASL signs: A, B, C, D, F, G, H, I, K, L, O, P, Q, R, S, U, V, W, X, Y, 3, 5, ILY.',
+          'Recognizes 24 static ASL signs: A, B, C, D, E, F, G, H, I, K, L, O, P, Q, R, S, U, V, W, X, Y, 3, 5, ILY.',
           style: TextStyle(
             fontSize: 12,
             color: AppColors.textSecondary,
