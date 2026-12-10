@@ -14,6 +14,7 @@ import '../../data/repositories/reference_pose_repository.dart';
 import '../../ml/hand_tracker.dart';
 import '../../ml/mediapipe/hand_landmark_painter.dart';
 import '../../ml/mediapipe/platform_hand_tracker.dart';
+import '../../ml/matching/asl_handshape_classifier.dart';
 import '../../ml/matching/match_result.dart';
 import '../../ml/matching/pose_matcher.dart';
 
@@ -48,6 +49,8 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   late HandTracker _handTracker;
   late PoseMatcher _poseMatcher;
   late ReferencePoseRepository _poseRepository;
+  final AslHandshapeClassifier _handshapeClassifier =
+      const AslHandshapeClassifier();
 
   bool _isCameraReady = false;
   bool _isTrackerStarting = false;
@@ -69,7 +72,12 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   bool get _isTrackerReady =>
       _handTracker.availability == HandTrackingAvailability.ready;
 
-  bool get _isLiveMode => _isTrackerReady && _activeReferencePose != null;
+  bool get _hasBuiltInClassifier =>
+      _handshapeClassifier.supportsSign(_selectedSign.id);
+
+  bool get _isLiveMode =>
+      _isTrackerReady &&
+      (_activeReferencePose != null || _hasBuiltInClassifier);
 
   Widget? get _trackerPreview => buildPlatformTrackerPreview(_handTracker);
 
@@ -188,22 +196,29 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     }
 
     final reference = _activeReferencePose;
-    if (reference == null) {
+    MatchResult? result;
+    if (reference != null) {
+      try {
+        result = _poseMatcher.compare(
+          hand.worldLandmarks,
+          reference,
+        );
+      } on ArgumentError {
+        return;
+      }
+    } else if (_hasBuiltInClassifier) {
+      result = _handshapeClassifier.evaluate(
+        _selectedSign.id,
+        hand.worldLandmarks,
+      );
+    }
+
+    if (result == null) {
       setState(() {
         _latestHandsLandmarks = allImageLandmarks;
         _latestFrameWidth = frame.imageWidth;
         _latestFrameHeight = frame.imageHeight;
       });
-      return;
-    }
-
-    MatchResult result;
-    try {
-      result = _poseMatcher.compare(
-        hand.worldLandmarks,
-        reference,
-      );
-    } on ArgumentError {
       return;
     }
     if (!mounted) {
@@ -715,14 +730,33 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
           ),
         ),
         if (_isLiveMode && widget.referencePose == null)
-          TextButton.icon(
-            onPressed: _isRecordingReference ? null : _startRecordingReference,
-            icon: const Icon(Icons.refresh_rounded, size: 16),
-            label: Text(
-              _isRecordingReference
-                  ? '${_calibrationFrames.length}/$_calibrationTargetFrames'
-                  : 'Re-record',
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_savedReferencePose != null && _hasBuiltInClassifier)
+                TextButton(
+                  onPressed: () async {
+                    await _poseRepository.deletePose(_selectedSign.id);
+                    if (!mounted) return;
+                    setState(() {
+                      _savedReferencePose = null;
+                      _matchResult = null;
+                      _passedAwarded = false;
+                    });
+                  },
+                  child: const Text('Use built-in'),
+                ),
+              TextButton.icon(
+                onPressed:
+                    _isRecordingReference ? null : _startRecordingReference,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(
+                  _isRecordingReference
+                      ? '${_calibrationFrames.length}/$_calibrationTargetFrames'
+                      : 'Record',
+                ),
+              ),
+            ],
           ),
       ],
     );

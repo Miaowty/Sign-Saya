@@ -1,0 +1,498 @@
+import 'dart:math' as math;
+
+import '../hand_tracker.dart';
+import 'match_result.dart';
+
+/// Pure-Dart 3D finger-geometry evaluator for static ASL handshapes.
+///
+/// Works directly on MediaPipe's 21 3D `worldLandmarks` with zero training
+/// data or prior calibration, invariant to hand position, camera distance,
+/// handedness, and hand tilt.
+class AslHandshapeClassifier {
+  const AslHandshapeClassifier({
+    this.passThreshold = 0.75,
+    this.shallowPassMargin = 0.10,
+  });
+
+  final double passThreshold;
+  final double shallowPassMargin;
+
+  static const Set<String> _supportedSlugs = {
+    'sign_a',
+    'sign_b',
+    'sign_c',
+    'sign_d',
+    'sign_e',
+    'sign_f',
+    'sign_i',
+    'sign_k',
+    'sign_l',
+    'sign_o',
+    'sign_s',
+    'sign_u',
+    'sign_v',
+    'sign_w',
+    'sign_y',
+    'num_0',
+    'num_1',
+    'num_2',
+    'num_3',
+    'num_4',
+    'num_5',
+    'phrase_ily',
+  };
+
+  /// Strips optional `asl_` prefix so both legacy (`sign_a`) and pack
+  /// (`asl_sign_a`) IDs resolve identically.
+  static String _normalizeSlug(String signId) {
+    if (signId.startsWith('asl_')) {
+      return signId.substring(4);
+    }
+    return signId;
+  }
+
+  /// Returns `true` if [signId] has built-in 3D geometric rules.
+  bool supportsSign(String signId) =>
+      _supportedSlugs.contains(_normalizeSlug(signId));
+
+  /// Evaluates [worldLandmarks] (21 MediaPipe 3D points) against the expected
+  /// geometric handshape for [signId]. Returns `null` if [signId] is not
+  /// supported by built-in static rules.
+  MatchResult? evaluate(String signId, List<Landmark3D> worldLandmarks) {
+    if (worldLandmarks.length != 21) return null;
+    final slug = _normalizeSlug(signId);
+    if (!_supportedSlugs.contains(slug)) return null;
+
+    final scale = _dist(worldLandmarks[0], worldLandmarks[9]);
+    if (!scale.isFinite || scale <= 1e-6) return null;
+
+    final f = _HandFeatures.extract(worldLandmarks, scale);
+
+    switch (slug) {
+      case 'sign_a':
+        return _scoreSign(
+          thumbScore: _scoreThumbUprightSide(f),
+          indexScore: _scoreCurled(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Rest your thumb upright along the side of your index finger.',
+            FingerGroup.index: 'Curl your index finger tightly into a fist.',
+            FingerGroup.middle: 'Curl your middle finger tightly into a fist.',
+            FingerGroup.ring: 'Curl your ring finger tightly into a fist.',
+            FingerGroup.pinky: 'Curl your pinky finger tightly into a fist.',
+          },
+        );
+      case 'sign_b':
+      case 'num_4':
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: _scoreExtended(f.indexExt),
+          middleScore: _scoreExtended(f.middleExt),
+          ringScore: _scoreExtended(f.ringExt),
+          pinkyScore: _scoreExtended(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb across your palm.',
+            FingerGroup.index: 'Extend your index finger straight up.',
+            FingerGroup.middle: 'Extend your middle finger straight up.',
+            FingerGroup.ring: 'Extend your ring finger straight up.',
+            FingerGroup.pinky: 'Extend your pinky finger straight up.',
+          },
+        );
+      case 'sign_c':
+        return _scoreSign(
+          thumbScore: _scoreRange(f.thumbToIndexTip, 0.45, 1.35),
+          indexScore: _scoreRange(f.indexExt, 0.30, 0.88),
+          middleScore: _scoreRange(f.middleExt, 0.30, 0.88),
+          ringScore: _scoreRange(f.ringExt, 0.30, 0.88),
+          pinkyScore: _scoreRange(f.pinkyExt, 0.30, 0.88),
+          hints: {
+            FingerGroup.thumb: 'Curve your thumb opposite your fingers to form a C.',
+            FingerGroup.index: 'Curve your index finger gently like a C.',
+            FingerGroup.middle: 'Curve your middle finger gently like a C.',
+            FingerGroup.ring: 'Curve your ring finger gently like a C.',
+            FingerGroup.pinky: 'Curve your pinky finger gently like a C.',
+          },
+        );
+      case 'sign_d':
+      case 'num_1':
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: _scoreExtended(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Bring your thumb in toward your curled middle finger.',
+            FingerGroup.index: 'Point your index finger straight up.',
+            FingerGroup.middle: 'Curl your middle finger down.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_e':
+      case 'sign_s':
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: _scoreCurled(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb across the front of your curled fingers.',
+            FingerGroup.index: 'Curl your index finger down.',
+            FingerGroup.middle: 'Curl your middle finger down.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_f':
+        return _scoreSign(
+          thumbScore: _scoreClose(f.thumbToIndexTip, maxGood: 0.45),
+          indexScore: _scoreClose(f.thumbToIndexTip, maxGood: 0.45),
+          middleScore: _scoreExtended(f.middleExt),
+          ringScore: _scoreExtended(f.ringExt),
+          pinkyScore: _scoreExtended(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Pinch your thumb tip to your index fingertip.',
+            FingerGroup.index: 'Touch your index fingertip to your thumb tip.',
+            FingerGroup.middle: 'Extend your middle finger straight up.',
+            FingerGroup.ring: 'Extend your ring finger straight up.',
+            FingerGroup.pinky: 'Extend your pinky finger straight up.',
+          },
+        );
+      case 'sign_i':
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: _scoreCurled(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreExtended(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb across your curled fingers.',
+            FingerGroup.index: 'Curl your index finger into your palm.',
+            FingerGroup.middle: 'Curl your middle finger into your palm.',
+            FingerGroup.ring: 'Curl your ring finger into your palm.',
+            FingerGroup.pinky: 'Extend your pinky finger straight up.',
+          },
+        );
+      case 'sign_k':
+      case 'sign_v':
+      case 'num_2':
+        final spreadScore = slug == 'sign_k'
+            ? 1.0
+            : _scoreSpread(f.indexMiddleSpread, minGood: 0.36);
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: math.min(_scoreExtended(f.indexExt), spreadScore),
+          middleScore: math.min(_scoreExtended(f.middleExt), spreadScore),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Hold your thumb against your curled ring finger.',
+            FingerGroup.index: slug == 'sign_k'
+                ? 'Extend your index finger straight up.'
+                : 'Extend and spread your index finger into a V.',
+            FingerGroup.middle: slug == 'sign_k'
+                ? 'Extend your middle finger up.'
+                : 'Extend and spread your middle finger into a V.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_u':
+        final togetherScore = _scoreClose(f.indexMiddleSpread, maxGood: 0.42);
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: math.min(_scoreExtended(f.indexExt), togetherScore),
+          middleScore: math.min(_scoreExtended(f.middleExt), togetherScore),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb over your curled ring finger.',
+            FingerGroup.index: 'Keep your index and middle fingers straight and together.',
+            FingerGroup.middle: 'Keep your middle finger pressed beside your index finger.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_l':
+        return _scoreSign(
+          thumbScore: _scoreThumbExtendedOut(f),
+          indexScore: _scoreExtended(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Extend your thumb out to the side to form an L.',
+            FingerGroup.index: 'Point your index finger straight up.',
+            FingerGroup.middle: 'Curl your middle finger into your palm.',
+            FingerGroup.ring: 'Curl your ring finger into your palm.',
+            FingerGroup.pinky: 'Curl your pinky finger into your palm.',
+          },
+        );
+      case 'sign_o':
+      case 'num_0':
+        return _scoreSign(
+          thumbScore: _scoreClose(f.thumbToIndexTip, maxGood: 0.55),
+          indexScore: _scoreRange(f.indexExt, 0.20, 0.80),
+          middleScore: _scoreRange(f.middleExt, 0.20, 0.80),
+          ringScore: _scoreRange(f.ringExt, 0.20, 0.80),
+          pinkyScore: _scoreRange(f.pinkyExt, 0.20, 0.80),
+          hints: {
+            FingerGroup.thumb: 'Touch your thumb tip to your fingertips to form an O.',
+            FingerGroup.index: 'Curve your index finger to meet your thumb.',
+            FingerGroup.middle: 'Curve your middle finger into an O shape.',
+            FingerGroup.ring: 'Curve your ring finger into an O shape.',
+            FingerGroup.pinky: 'Curve your pinky finger into an O shape.',
+          },
+        );
+      case 'sign_w':
+        return _scoreSign(
+          thumbScore: _scoreTuckedThumb(f),
+          indexScore: _scoreExtended(f.indexExt),
+          middleScore: _scoreExtended(f.middleExt),
+          ringScore: _scoreExtended(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Hold your thumb over your curled pinky.',
+            FingerGroup.index: 'Extend your index finger straight up.',
+            FingerGroup.middle: 'Extend your middle finger straight up.',
+            FingerGroup.ring: 'Extend your ring finger straight up.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_y':
+        return _scoreSign(
+          thumbScore: _scoreThumbExtendedOut(f),
+          indexScore: _scoreCurled(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreExtended(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Extend your thumb out to the side.',
+            FingerGroup.index: 'Curl your index finger down.',
+            FingerGroup.middle: 'Curl your middle finger down.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Extend your pinky finger out.',
+          },
+        );
+      case 'num_3':
+        return _scoreSign(
+          thumbScore: _scoreThumbExtendedOut(f),
+          indexScore: _scoreExtended(f.indexExt),
+          middleScore: _scoreExtended(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Extend your thumb out.',
+            FingerGroup.index: 'Extend your index finger straight up.',
+            FingerGroup.middle: 'Extend your middle finger straight up.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'num_5':
+        return _scoreSign(
+          thumbScore: _scoreThumbExtendedOut(f),
+          indexScore: _scoreExtended(f.indexExt),
+          middleScore: _scoreExtended(f.middleExt),
+          ringScore: _scoreExtended(f.ringExt),
+          pinkyScore: _scoreExtended(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Spread your thumb out.',
+            FingerGroup.index: 'Extend your index finger straight.',
+            FingerGroup.middle: 'Extend your middle finger straight.',
+            FingerGroup.ring: 'Extend your ring finger straight.',
+            FingerGroup.pinky: 'Extend your pinky finger straight.',
+          },
+        );
+      case 'phrase_ily':
+        return _scoreSign(
+          thumbScore: _scoreThumbExtendedOut(f),
+          indexScore: _scoreExtended(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreExtended(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Extend your thumb out.',
+            FingerGroup.index: 'Extend your index finger straight up.',
+            FingerGroup.middle: 'Curl your middle finger down.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Extend your pinky finger straight up.',
+          },
+        );
+      default:
+        return null;
+    }
+  }
+
+  MatchResult _scoreSign({
+    required double thumbScore,
+    required double indexScore,
+    required double middleScore,
+    required double ringScore,
+    required double pinkyScore,
+    required Map<FingerGroup, String> hints,
+  }) {
+    final perFinger = <FingerGroup, double>{
+      FingerGroup.thumb: _clamp01(thumbScore),
+      FingerGroup.index: _clamp01(indexScore),
+      FingerGroup.middle: _clamp01(middleScore),
+      FingerGroup.ring: _clamp01(ringScore),
+      FingerGroup.pinky: _clamp01(pinkyScore),
+    };
+
+    final score = _clamp01(
+      (perFinger[FingerGroup.thumb]! +
+              perFinger[FingerGroup.index]! +
+              perFinger[FingerGroup.middle]! +
+              perFinger[FingerGroup.ring]! +
+              perFinger[FingerGroup.pinky]!) /
+          5.0,
+    );
+    final passed = score >= passThreshold;
+    final isShallowPass =
+        passed && score < passThreshold + shallowPassMargin;
+
+    final feedbackHints = <String>[];
+    for (final group in FingerGroup.values) {
+      if (perFinger[group]! < passThreshold) {
+        final hint = hints[group];
+        if (hint != null) feedbackHints.add(hint);
+      }
+    }
+
+    return MatchResult(
+      score: score,
+      passed: passed,
+      isShallowPass: isShallowPass,
+      perFingerScores: Map<FingerGroup, double>.unmodifiable(perFinger),
+      feedbackHints: List<String>.unmodifiable(feedbackHints),
+    );
+  }
+
+  // Smooth scoring curves in [0.0, 1.0].
+  static double _scoreExtended(double ext) {
+    if (ext >= 0.68) return 1.0;
+    if (ext <= 0.25) return 0.15;
+    return 0.15 + 0.85 * ((ext - 0.25) / (0.68 - 0.25));
+  }
+
+  static double _scoreCurled(double ext) {
+    if (ext <= 0.38) return 1.0;
+    if (ext >= 0.80) return 0.15;
+    return 0.15 + 0.85 * ((0.80 - ext) / (0.80 - 0.38));
+  }
+
+  static double _scoreRange(double value, double low, double high) {
+    if (value >= low && value <= high) return 1.0;
+    final dist = value < low ? (low - value) : (value - high);
+    return _clamp01(1.0 - dist * 2.2);
+  }
+
+  static double _scoreClose(double dist, {required double maxGood}) {
+    if (dist <= maxGood) return 1.0;
+    return _clamp01(1.0 - (dist - maxGood) * 1.8);
+  }
+
+  static double _scoreSpread(double dist, {required double minGood}) {
+    if (dist >= minGood) return 1.0;
+    return _clamp01(dist / minGood);
+  }
+
+  static double _scoreThumbUprightSide(_HandFeatures f) {
+    // For Letter A: thumb is straight (not tightly tucked into palm) and rests
+    // alongside the index finger rather than stuck far out sideways.
+    final extScore = _scoreExtended(f.thumbExt);
+    final sideScore = _scoreClose(f.thumbToIndexPip, maxGood: 0.85);
+    return (extScore * 0.65) + (sideScore * 0.35);
+  }
+
+  static double _scoreThumbExtendedOut(_HandFeatures f) {
+    final extScore = _scoreExtended(f.thumbExt);
+    final awayScore = _scoreSpread(f.thumbToPinkyMcp, minGood: 0.85);
+    return (extScore * 0.5) + (awayScore * 0.5);
+  }
+
+  static double _scoreTuckedThumb(_HandFeatures f) {
+    if (f.thumbToPinkyMcp <= 1.05) return 1.0;
+    return _clamp01(1.0 - (f.thumbToPinkyMcp - 1.05) * 1.4);
+  }
+
+  static double _clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
+
+  static double _dist(Landmark3D a, Landmark3D b) {
+    final dx = a.x - b.x;
+    final dy = a.y - b.y;
+    final dz = a.z - b.z;
+    return math.sqrt(dx * dx + dy * dy + dz * dz);
+  }
+}
+
+class _HandFeatures {
+  const _HandFeatures({
+    required this.thumbExt,
+    required this.indexExt,
+    required this.middleExt,
+    required this.ringExt,
+    required this.pinkyExt,
+    required this.thumbToIndexTip,
+    required this.thumbToIndexPip,
+    required this.thumbToPinkyMcp,
+    required this.indexMiddleSpread,
+  });
+
+  final double thumbExt;
+  final double indexExt;
+  final double middleExt;
+  final double ringExt;
+  final double pinkyExt;
+  final double thumbToIndexTip;
+  final double thumbToIndexPip;
+  final double thumbToPinkyMcp;
+  final double indexMiddleSpread;
+
+  factory _HandFeatures.extract(List<Landmark3D> pts, double scale) {
+    return _HandFeatures(
+      thumbExt: _fingerExtension(pts, 1, 2, 3, 4),
+      indexExt: _fingerExtension(pts, 5, 6, 7, 8),
+      middleExt: _fingerExtension(pts, 9, 10, 11, 12),
+      ringExt: _fingerExtension(pts, 13, 14, 15, 16),
+      pinkyExt: _fingerExtension(pts, 17, 18, 19, 20),
+      thumbToIndexTip: _dist(pts[4], pts[8]) / scale,
+      thumbToIndexPip: _dist(pts[4], pts[6]) / scale,
+      thumbToPinkyMcp: _dist(pts[4], pts[17]) / scale,
+      indexMiddleSpread: _dist(pts[8], pts[12]) / scale,
+    );
+  }
+
+  /// Combines straightness (tip-to-base chord vs sum of bone lengths) and
+  /// wrist-distance ratio into a [0, 1] extension score.
+  static double _fingerExtension(
+    List<Landmark3D> pts,
+    int mcp,
+    int pip,
+    int dip,
+    int tip,
+  ) {
+    final seg1 = _dist(pts[mcp], pts[pip]);
+    final seg2 = _dist(pts[pip], pts[dip]);
+    final seg3 = _dist(pts[dip], pts[tip]);
+    final chain = seg1 + seg2 + seg3;
+    if (chain <= 1e-9) return 0.0;
+
+    final chord = _dist(pts[mcp], pts[tip]);
+    // Straight finger: chord / chain ~= 0.95-1.0; curled fist: ~0.35-0.65.
+    final straightness = ((chord / chain) - 0.45) / (0.95 - 0.45);
+    return straightness.clamp(0.0, 1.0);
+  }
+
+  static double _dist(Landmark3D a, Landmark3D b) {
+    final dx = a.x - b.x;
+    final dy = a.y - b.y;
+    final dz = a.z - b.z;
+    return math.sqrt(dx * dx + dy * dy + dz * dz);
+  }
+}
