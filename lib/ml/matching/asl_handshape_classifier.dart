@@ -423,14 +423,17 @@ class AslHandshapeClassifier {
       FingerGroup.pinky: _clamp01(pinkyScore),
     };
 
-    final score = _clamp01(
-      (perFinger[FingerGroup.thumb]! +
-              perFinger[FingerGroup.index]! +
-              perFinger[FingerGroup.middle]! +
-              perFinger[FingerGroup.ring]! +
-              perFinger[FingerGroup.pinky]!) /
-          5.0,
-    );
+    final meanScore =
+        (perFinger[FingerGroup.thumb]! +
+            perFinger[FingerGroup.index]! +
+            perFinger[FingerGroup.middle]! +
+            perFinger[FingerGroup.ring]! +
+            perFinger[FingerGroup.pinky]!) /
+        5.0;
+    final minFingerScore = perFinger.values.reduce(math.min);
+    // Blend mean with worst finger so a single clearly-wrong finger prevents
+    // false positives (e.g. num_5 matching when 1-2 fingers are curled).
+    final score = _clamp01(meanScore * 0.65 + minFingerScore * 0.35);
     final passed = score >= passThreshold;
     final isShallowPass =
         passed && score < passThreshold + shallowPassMargin;
@@ -545,7 +548,7 @@ class _HandFeatures {
 
   factory _HandFeatures.extract(List<Landmark3D> pts, double scale) {
     return _HandFeatures(
-      thumbExt: _fingerExtension(pts, 1, 2, 3, 4),
+      thumbExt: _thumbExtension(pts, scale),
       indexExt: _fingerExtension(pts, 5, 6, 7, 8),
       middleExt: _fingerExtension(pts, 9, 10, 11, 12),
       ringExt: _fingerExtension(pts, 13, 14, 15, 16),
@@ -558,8 +561,21 @@ class _HandFeatures {
     );
   }
 
-  /// Combines straightness (tip-to-base chord vs sum of bone lengths) and
-  /// wrist-distance ratio into a [0, 1] extension score.
+  /// Measures thumb extension from bone straightness + distance from palm.
+  static double _thumbExtension(List<Landmark3D> pts, double scale) {
+    final seg1 = _dist(pts[1], pts[2]);
+    final seg2 = _dist(pts[2], pts[3]);
+    final seg3 = _dist(pts[3], pts[4]);
+    final chain = seg1 + seg2 + seg3;
+    if (chain <= 1e-9) return 0.0;
+    final chord = _dist(pts[1], pts[4]);
+    final straightness = ((chord / chain) - 0.60) / (0.95 - 0.60);
+    return straightness.clamp(0.0, 1.0);
+  }
+
+  /// Combines wrist-to-tip / wrist-to-PIP ratio (robust on real MediaPipe 3D
+  /// fists where curled fingertips fold closer to the wrist than the PIP joint)
+  /// with bone straightness into a [0, 1] extension score.
   static double _fingerExtension(
     List<Landmark3D> pts,
     int mcp,
@@ -567,16 +583,24 @@ class _HandFeatures {
     int dip,
     int tip,
   ) {
+    final wristToTip = _dist(pts[0], pts[tip]);
+    final wristToPip = _dist(pts[0], pts[pip]);
+    if (wristToPip <= 1e-9) return 0.0;
+
+    // Real hand: curled fist ratio ~= 0.60..0.95; straight finger ~= 1.30..1.55.
+    final radialExt = ((wristToTip / wristToPip) - 0.92) / (1.32 - 0.92);
+
     final seg1 = _dist(pts[mcp], pts[pip]);
     final seg2 = _dist(pts[pip], pts[dip]);
     final seg3 = _dist(pts[dip], pts[tip]);
     final chain = seg1 + seg2 + seg3;
-    if (chain <= 1e-9) return 0.0;
+    final chordExt = chain > 1e-9
+        ? (((_dist(pts[mcp], pts[tip]) / chain) - 0.55) / (0.95 - 0.55))
+        : 0.0;
 
-    final chord = _dist(pts[mcp], pts[tip]);
-    // Straight finger: chord / chain ~= 0.95-1.0; curled fist: ~0.35-0.65.
-    final straightness = ((chord / chain) - 0.45) / (0.95 - 0.45);
-    return straightness.clamp(0.0, 1.0);
+    return ((radialExt.clamp(0.0, 1.0) * 0.70) +
+            (chordExt.clamp(0.0, 1.0) * 0.30))
+        .clamp(0.0, 1.0);
   }
 
   static double _dist(Landmark3D a, Landmark3D b) {
