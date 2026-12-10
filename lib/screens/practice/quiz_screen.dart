@@ -73,8 +73,13 @@ class _QuizScreenState extends State<QuizScreen> {
                 shape: BoxShape.circle,
               ),
               child: Center(
-                child: Text(_score >= (_questions.length / 2) ? '🏆' : '📚',
-                    style: const TextStyle(fontSize: 40)),
+                child: Icon(
+                  _score >= (_questions.length / 2)
+                      ? Icons.emoji_events_rounded
+                      : Icons.menu_book_rounded,
+                  color: AppColors.accentDark,
+                  size: 40,
+                ),
               ),
             ),
             const SizedBox(height: 16),

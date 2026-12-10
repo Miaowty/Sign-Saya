@@ -57,7 +57,11 @@ class ProfileScreen extends StatelessWidget {
                           ],
                         ),
                         child: const Center(
-                          child: Text('🤟', style: TextStyle(fontSize: 44)),
+                          child: Icon(
+                            Icons.sign_language_rounded,
+                            color: Colors.white,
+                            size: 40,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -491,38 +495,46 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
-  ({String title, String subtitle, String icon}) _achievementInfo(String id) {
+  ({String title, String subtitle, IconData icon}) _achievementInfo(String id) {
     switch (id) {
       case firstSignAchievementId:
         return (
           title: 'First Sign',
           subtitle: 'Learn your first sign',
-          icon: '🌟',
+          icon: Icons.star_rounded,
         );
       case tenSignsAchievementId:
-        return (title: 'Ten Signs', subtitle: 'Master 10 signs', icon: '🙌');
+        return (
+          title: 'Ten Signs',
+          subtitle: 'Master 10 signs',
+          icon: Icons.workspace_premium_rounded,
+        );
       case sevenDayStreakAchievementId:
         return (
           title: 'Seven-Day Streak',
           subtitle: 'Reach a 7-day streak',
-          icon: '🔥',
+          icon: Icons.local_fire_department_rounded,
         );
       case firstUnitAchievementId:
         return (
           title: 'First Unit',
           subtitle: 'Complete your first unit',
-          icon: '🏆',
+          icon: Icons.emoji_events_rounded,
         );
       case cameraVisionHeroAchievementId:
         return (
           title: 'Camera Vision Hero',
           subtitle: 'Pass 5 camera tests',
-          icon: '📸',
+          icon: Icons.camera_alt_rounded,
         );
       case level5AchievementId:
-        return (title: 'Level 5', subtitle: 'Reach level 5', icon: '⭐');
+        return (
+          title: 'Level 5',
+          subtitle: 'Reach level 5',
+          icon: Icons.military_tech_rounded,
+        );
       default:
-        return (title: id, subtitle: '', icon: '⭐');
+        return (title: id, subtitle: '', icon: Icons.verified_rounded);
     }
   }
 
@@ -580,7 +592,7 @@ class ProfileScreen extends StatelessWidget {
   }
 
   Widget _buildAchievementTile({
-    required String icon,
+    required IconData icon,
     required String title,
     required String subtitle,
     required bool isUnlocked,
@@ -598,12 +610,10 @@ class ProfileScreen extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
           ),
           child: Center(
-            child: Text(
+            child: Icon(
               icon,
-              style: TextStyle(
-                fontSize: 22,
-                color: isUnlocked ? Colors.black : Colors.grey,
-              ),
+              size: 22,
+              color: isUnlocked ? AppColors.primary : AppColors.textMuted,
             ),
           ),
         ),

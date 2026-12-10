@@ -686,7 +686,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_hello',
     language: SignLanguage.asl,
     gloss: 'Hello / Hi',
-    symbol: '👋',
+    symbol: 'HI',
     category: SignCategory.greetings,
     description:
         'Place an open flat hand near your temple/forehead and wave/salute outward smoothly.',
@@ -709,7 +709,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_thank_you',
     language: SignLanguage.asl,
     gloss: 'Thank You',
-    symbol: '🙏',
+    symbol: 'TY',
     category: SignCategory.greetings,
     description:
         'Touch your fingertips to your chin/lips with a flat hand, then extend your hand forward toward the person.',
@@ -731,7 +731,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_please',
     language: SignLanguage.asl,
     gloss: 'Please',
-    symbol: '🤲',
+    symbol: 'PLS',
     category: SignCategory.greetings,
     description: 'Rub your flat open hand in a gentle circle on your chest.',
     fingerSteps: [
@@ -751,7 +751,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_sorry',
     language: SignLanguage.asl,
     gloss: 'Sorry / Apologies',
-    symbol: '🥺',
+    symbol: 'SRY',
     category: SignCategory.greetings,
     description:
         'Make an "A" or "S" fist and rub in small circles over your chest.',
@@ -773,7 +773,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_yes',
     language: SignLanguage.asl,
     gloss: 'Yes',
-    symbol: '✅',
+    symbol: 'YES',
     category: SignCategory.phrases,
     description:
         'Make an "S" fist and nod it up and down at the wrist like a head nodding.',
@@ -793,7 +793,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_no',
     language: SignLanguage.asl,
     gloss: 'No',
-    symbol: '❌',
+    symbol: 'NO',
     category: SignCategory.phrases,
     description:
         'Snap your index and middle fingers down together onto your thumb tip.',
@@ -814,7 +814,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_ily',
     language: SignLanguage.asl,
     gloss: 'I Love You',
-    symbol: '🤟',
+    symbol: 'ILY',
     category: SignCategory.emotions,
     description:
         'Extend your thumb, index finger, and pinky finger simultaneously with palm forward.',
@@ -835,7 +835,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_help',
     language: SignLanguage.asl,
     gloss: 'Help',
-    symbol: '🤝',
+    symbol: 'HLP',
     category: SignCategory.needs,
     description:
         'Place a thumbs-up fist on top of your flat open palm and lift both hands upward together.',
@@ -857,7 +857,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_water',
     language: SignLanguage.asl,
     gloss: 'Water',
-    symbol: '💧',
+    symbol: 'H2O',
     category: SignCategory.needs,
     description:
         'Make a "W" hand shape and tap your index finger against your chin twice.',
@@ -877,7 +877,7 @@ const List<SignEntry> _aslSigns = [
     id: 'asl_phrase_friend',
     language: SignLanguage.asl,
     gloss: 'Friend',
-    symbol: '👫',
+    symbol: 'FRD',
     category: SignCategory.phrases,
     description:
         'Hook your two index fingers together, then flip and hook them the other way.',

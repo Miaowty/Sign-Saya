@@ -67,7 +67,11 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 shape: BoxShape.circle,
               ),
               child: const Center(
-                child: Text('🎴', style: TextStyle(fontSize: 40)),
+                child: Icon(
+                  Icons.style_rounded,
+                  color: AppColors.primary,
+                  size: 40,
+                ),
               ),
             ),
             const SizedBox(height: 16),

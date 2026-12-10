@@ -82,7 +82,11 @@ class _LessonDetailScreenState extends State<LessonDetailScreen> {
                 shape: BoxShape.circle,
               ),
               child: const Center(
-                child: Text('🎉', style: TextStyle(fontSize: 40)),
+                child: Icon(
+                  Icons.check_circle_rounded,
+                  color: AppColors.primary,
+                  size: 44,
+                ),
               ),
             ),
             const SizedBox(height: 16),

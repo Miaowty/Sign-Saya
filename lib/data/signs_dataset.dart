@@ -546,7 +546,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_hello',
       title: 'Hello / Hi',
-      symbol: '👋',
+      symbol: 'HI',
       category: SignCategory.greetings,
       description: 'Place an open flat hand near your temple/forehead and wave/salute outward smoothly.',
       fingerSteps: [
@@ -563,7 +563,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_thank_you',
       title: 'Thank You',
-      symbol: '🙏',
+      symbol: 'TY',
       category: SignCategory.greetings,
       description: 'Touch your fingertips to your chin/lips with a flat hand, then extend your hand forward toward the person.',
       fingerSteps: [
@@ -580,7 +580,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_please',
       title: 'Please',
-      symbol: '🤲',
+      symbol: 'PLS',
       category: SignCategory.greetings,
       description: 'Rub your flat open hand in a gentle circle on your chest.',
       fingerSteps: [
@@ -596,7 +596,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_sorry',
       title: 'Sorry / Apologies',
-      symbol: '🥺',
+      symbol: 'SRY',
       category: SignCategory.greetings,
       description: 'Make an "A" or "S" fist and rub in small circles over your chest.',
       fingerSteps: [
@@ -613,7 +613,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_yes',
       title: 'Yes',
-      symbol: '✅',
+      symbol: 'YES',
       category: SignCategory.phrases,
       description: 'Make an "S" fist and nod it up and down at the wrist like a head nodding.',
       fingerSteps: [
@@ -629,7 +629,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_no',
       title: 'No',
-      symbol: '❌',
+      symbol: 'NO',
       category: SignCategory.phrases,
       description: 'Snap your index and middle fingers down together onto your thumb tip.',
       fingerSteps: [
@@ -645,7 +645,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_ily',
       title: 'I Love You',
-      symbol: '🤟',
+      symbol: 'ILY',
       category: SignCategory.emotions,
       description: 'Extend your thumb, index finger, and pinky finger simultaneously with palm forward.',
       fingerSteps: [
@@ -662,7 +662,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_help',
       title: 'Help',
-      symbol: '🤝',
+      symbol: 'HLP',
       category: SignCategory.needs,
       description: 'Place a thumbs-up fist on top of your flat open palm and lift both hands upward together.',
       fingerSteps: [
@@ -679,7 +679,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_water',
       title: 'Water',
-      symbol: '💧',
+      symbol: 'H2O',
       category: SignCategory.needs,
       description: 'Make a "W" hand shape and tap your index finger against your chin twice.',
       fingerSteps: [
@@ -695,7 +695,7 @@ class SignsDataset {
     SignItem(
       id: 'phrase_friend',
       title: 'Friend',
-      symbol: '👫',
+      symbol: 'FRD',
       category: SignCategory.phrases,
       description: 'Hook your two index fingers together, then flip and hook them the other way.',
       fingerSteps: [

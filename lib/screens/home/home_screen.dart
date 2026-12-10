@@ -72,7 +72,11 @@ class HomeScreen extends StatelessWidget {
                     color: AppColors.primaryContainer,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Text('🤟', style: TextStyle(fontSize: 18)),
+                  child: const Icon(
+                    Icons.sign_language_rounded,
+                    color: AppColors.primary,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 const Text(
@@ -426,12 +430,12 @@ class HomeScreen extends StatelessWidget {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: const Text(
-                          '📷 CAMERA VISION TEST',
+                          'LIVE HAND TRACKING',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
-                            letterSpacing: 0.5,
+                            letterSpacing: 0.8,
                           ),
                         ),
                       ),
