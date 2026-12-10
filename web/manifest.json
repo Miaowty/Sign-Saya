@@ -1,11 +1,11 @@
 {
-    "name": "sign_saya",
-    "short_name": "sign_saya",
+    "name": "Sign Saya",
+    "short_name": "SignSaya",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F8FAFC",
+    "theme_color": "#2D5016",
+    "description": "Interactive sign language learning app with on-device hand tracking, Duolingo-style practice loops, and transparent form-similarity feedback.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
