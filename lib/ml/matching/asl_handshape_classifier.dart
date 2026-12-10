@@ -78,6 +78,7 @@ class AslHandshapeClassifier {
     'sign_d',
     'sign_f',
     'sign_i',
+    'sign_k',
     'sign_l',
     'sign_o',
     'sign_s',
@@ -257,39 +258,47 @@ class AslHandshapeClassifier {
           },
         );
       case 'sign_k':
+        return _scoreSign(
+          thumbScore: _scoreThumbBetweenIndexMiddle(f),
+          indexScore: _scoreExtended(f.indexExt),
+          middleScore: _scoreExtended(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Place your thumb up between your index and middle fingers.',
+            FingerGroup.index: 'Extend your index finger straight up.',
+            FingerGroup.middle: 'Extend your middle finger up.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
       case 'sign_v':
       case 'num_2':
-        final spreadScore = slug == 'sign_k'
-            ? 1.0
-            : _scoreSpread(f.indexMiddleSpread, minGood: 0.36);
+        final spreadScore = _scoreSpread(f.indexMiddleSpread, minGood: 0.42);
         return _scoreSign(
-          thumbScore: _scoreTuckedThumb(f),
+          thumbScore: _scoreThumbLowTucked(f),
           indexScore: math.min(_scoreExtended(f.indexExt), spreadScore),
           middleScore: math.min(_scoreExtended(f.middleExt), spreadScore),
           ringScore: _scoreCurled(f.ringExt),
           pinkyScore: _scoreCurled(f.pinkyExt),
           hints: {
-            FingerGroup.thumb: 'Hold your thumb against your curled ring finger.',
-            FingerGroup.index: slug == 'sign_k'
-                ? 'Extend your index finger straight up.'
-                : 'Extend and spread your index finger into a V.',
-            FingerGroup.middle: slug == 'sign_k'
-                ? 'Extend your middle finger up.'
-                : 'Extend and spread your middle finger into a V.',
+            FingerGroup.thumb: 'Hold your thumb down over your curled ring finger.',
+            FingerGroup.index: 'Extend and spread your index finger into a V.',
+            FingerGroup.middle: 'Extend and spread your middle finger into a V.',
             FingerGroup.ring: 'Curl your ring finger down.',
             FingerGroup.pinky: 'Curl your pinky finger down.',
           },
         );
       case 'sign_u':
-        final togetherScore = _scoreClose(f.indexMiddleSpread, maxGood: 0.42);
+        final togetherScore = _scoreClose(f.indexMiddleSpread, maxGood: 0.38);
         return _scoreSign(
-          thumbScore: _scoreTuckedThumb(f),
+          thumbScore: _scoreThumbLowTucked(f),
           indexScore: math.min(_scoreExtended(f.indexExt), togetherScore),
           middleScore: math.min(_scoreExtended(f.middleExt), togetherScore),
           ringScore: _scoreCurled(f.ringExt),
           pinkyScore: _scoreCurled(f.pinkyExt),
           hints: {
-            FingerGroup.thumb: 'Tuck your thumb over your curled ring finger.',
+            FingerGroup.thumb: 'Tuck your thumb down over your curled ring finger.',
             FingerGroup.index: 'Keep your index and middle fingers straight and together.',
             FingerGroup.middle: 'Keep your middle finger pressed beside your index finger.',
             FingerGroup.ring: 'Curl your ring finger down.',
@@ -497,6 +506,22 @@ class AslHandshapeClassifier {
     final extScore = _scoreExtended(f.thumbExt);
     final awayScore = _scoreSpread(f.thumbToPinkyMcp, minGood: 0.85);
     return (extScore * 0.5) + (awayScore * 0.5);
+  }
+
+  static double _scoreThumbBetweenIndexMiddle(_HandFeatures f) {
+    // Letter K: thumb tip pushed up against the middle finger's PIP joint.
+    final nearMiddlePip = _scoreClose(f.thumbToMiddlePip, maxGood: 0.45);
+    final extScore = _scoreExtended(f.thumbExt);
+    return (nearMiddlePip * 0.65) + (extScore * 0.35);
+  }
+
+  static double _scoreThumbLowTucked(_HandFeatures f) {
+    // U and V: thumb tucked lower across ring/pinky, away from middle PIP.
+    final tucked = _scoreTuckedThumb(f);
+    final notUpAtK = f.thumbToMiddlePip >= 0.48
+        ? 1.0
+        : _clamp01(f.thumbToMiddlePip / 0.48);
+    return (tucked * 0.55) + (notUpAtK * 0.45);
   }
 
   static double _scoreTuckedThumb(_HandFeatures f) {
