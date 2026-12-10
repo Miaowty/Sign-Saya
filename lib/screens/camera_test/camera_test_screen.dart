@@ -8,8 +8,12 @@ import '../../models/sign_item.dart';
 import '../../data/signs_dataset.dart';
 import '../../services/camera_service.dart';
 import '../../providers/progress_controller.dart';
+import '../../data/models/reference_pose.dart';
+import '../../data/models/sign_language.dart';
+import '../../data/repositories/reference_pose_repository.dart';
 import '../../ml/hand_tracker.dart';
-import '../../ml/unavailable_hand_tracker.dart';
+import '../../ml/mediapipe/hand_landmark_painter.dart';
+import '../../ml/mediapipe/platform_hand_tracker.dart';
 import '../../ml/matching/match_result.dart';
 import '../../ml/matching/pose_matcher.dart';
 
@@ -19,6 +23,7 @@ class CameraTestScreen extends StatefulWidget {
   final HandTracker? handTracker;
   final PoseMatcher? poseMatcher;
   final List<Landmark3D>? referencePose;
+  final ReferencePoseRepository? poseRepository;
   final bool enableCameraPreview;
 
   const CameraTestScreen({
@@ -28,6 +33,7 @@ class CameraTestScreen extends StatefulWidget {
     this.handTracker,
     this.poseMatcher,
     this.referencePose,
+    this.poseRepository,
     this.enableCameraPreview = true,
   });
 
@@ -41,33 +47,88 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   late SignItem _selectedSign;
   late HandTracker _handTracker;
   late PoseMatcher _poseMatcher;
+  late ReferencePoseRepository _poseRepository;
 
   bool _isCameraReady = false;
   MatchResult? _matchResult;
+  List<Landmark2D>? _latestImageLandmarks;
+  ReferencePose? _savedReferencePose;
+  bool _isRecordingReference = false;
+  final List<List<Landmark3D>> _calibrationFrames = [];
+  static const int _calibrationTargetFrames = 15;
   bool _passedAwarded = false;
   bool _selfCheckAwarded = false;
   StreamSubscription<HandFrame>? _frameSubscription;
 
-  bool get _isLiveMode =>
-      _handTracker.availability == HandTrackingAvailability.ready &&
-      widget.referencePose != null;
+  List<Landmark3D>? get _activeReferencePose =>
+      widget.referencePose ?? _savedReferencePose?.landmarks;
+
+  bool get _isTrackerReady =>
+      _handTracker.availability == HandTrackingAvailability.ready;
+
+  bool get _isLiveMode => _isTrackerReady && _activeReferencePose != null;
 
   @override
   void initState() {
     super.initState();
     _selectedSign = widget.initialSign ?? SignsDataset.allSigns.first;
-    _handTracker =
-        widget.handTracker ??
-        const UnavailableHandTracker(
-          HandTrackingAvailability.runtimeUnavailable,
-        );
+    _handTracker = widget.handTracker ?? createPlatformHandTracker();
     _poseMatcher = widget.poseMatcher ?? const PoseMatcher();
+    _poseRepository =
+        widget.poseRepository ?? SharedPreferencesReferencePoseRepository();
     if (widget.enableCameraPreview) {
       _initCamera();
     }
-    if (_isLiveMode) {
+    if (_isTrackerReady) {
       _startTracking();
     }
+    if (widget.referencePose == null) {
+      _loadSavedPose(_selectedSign.id);
+    }
+  }
+
+  Future<void> _loadSavedPose(String signId) async {
+    try {
+      final pose = await _poseRepository.loadPose(signId);
+      if (mounted && _selectedSign.id == signId) {
+        setState(() {
+          _savedReferencePose = pose;
+        });
+      }
+    } catch (_) {
+      // Ignore storage errors cleanly; self-check remains available.
+    }
+  }
+
+  void _startRecordingReference() {
+    setState(() {
+      _isRecordingReference = true;
+      _calibrationFrames.clear();
+    });
+  }
+
+  Future<void> _finishRecordingReference() async {
+    final frames = List<List<Landmark3D>>.from(_calibrationFrames);
+    _calibrationFrames.clear();
+    if (frames.isEmpty) {
+      if (mounted) {
+        setState(() => _isRecordingReference = false);
+      }
+      return;
+    }
+    final pose = ReferencePose.fromCapturedFrames(
+      signId: _selectedSign.id,
+      language: SignLanguage.asl,
+      frames: frames,
+    );
+    await _poseRepository.savePose(pose);
+    if (!mounted) return;
+    setState(() {
+      _isRecordingReference = false;
+      _savedReferencePose = pose;
+      _matchResult = null;
+      _passedAwarded = false;
+    });
   }
 
   Future<void> _initCamera() async {
@@ -85,17 +146,41 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   }
 
   void _onFrame(HandFrame frame) {
-    if (!mounted || frame.hands.isEmpty) {
+    if (!mounted) return;
+    if (frame.hands.isEmpty) {
+      if (_latestImageLandmarks != null) {
+        setState(() {
+          _latestImageLandmarks = null;
+        });
+      }
       return;
     }
-    final reference = widget.referencePose;
+
+    final hand = frame.hands.first;
+    if (_isRecordingReference) {
+      _calibrationFrames.add(hand.worldLandmarks);
+      if (_calibrationFrames.length >= _calibrationTargetFrames) {
+        _finishRecordingReference();
+      } else {
+        setState(() {
+          _latestImageLandmarks = hand.imageLandmarks;
+        });
+      }
+      return;
+    }
+
+    final reference = _activeReferencePose;
     if (reference == null) {
+      setState(() {
+        _latestImageLandmarks = hand.imageLandmarks;
+      });
       return;
     }
+
     MatchResult result;
     try {
       result = _poseMatcher.compare(
-        frame.hands.first.worldLandmarks,
+        hand.worldLandmarks,
         reference,
       );
     } on ArgumentError {
@@ -109,6 +194,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
       _passedAwarded = true;
     }
     setState(() {
+      _latestImageLandmarks = hand.imageLandmarks;
       _matchResult = result;
     });
     if (shouldAward) {
@@ -132,9 +218,15 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     setState(() {
       _selectedSign = sign;
       _matchResult = null;
+      _savedReferencePose = null;
+      _isRecordingReference = false;
+      _calibrationFrames.clear();
       _passedAwarded = false;
       _selfCheckAwarded = false;
     });
+    if (widget.referencePose == null) {
+      _loadSavedPose(sign.id);
+    }
   }
 
   @override
@@ -190,6 +282,16 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                       ? CameraPreview(_cameraService.controller!)
                       : _buildPreviewPlaceholder(),
             ),
+            if (_latestImageLandmarks != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: HandLandmarkPainter(
+                      landmarks: _latestImageLandmarks!,
+                    ),
+                  ),
+                ),
+              ),
             Positioned.fill(
               child: Center(
                 child: Container(
@@ -533,6 +635,21 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
             fontWeight: FontWeight.w500,
           ),
         ),
+        if (_isTrackerReady) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _isRecordingReference ? null : _startRecordingReference,
+              icon: const Icon(Icons.fiber_manual_record_rounded, size: 18),
+              label: Text(
+                _isRecordingReference
+                    ? 'Hold sign steady (${_calibrationFrames.length}/$_calibrationTargetFrames)...'
+                    : 'Record my reference pose (live tracking)',
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
