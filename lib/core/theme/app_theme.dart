@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../constants/app_colors.dart';
+import 'app_tokens.dart';
 
 class AppTheme {
   static ThemeData get lightTheme {
@@ -10,16 +11,18 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      primaryColor: AppColors.primary,
+      primaryColor: AppTokens.brandGreen,
       scaffoldBackgroundColor: AppColors.background,
       colorScheme: const ColorScheme.light(
-        primary: AppColors.primary,
+        primary: AppTokens.brandGreen,
         onPrimary: Colors.white,
         primaryContainer: AppColors.primaryContainer,
         onPrimaryContainer: AppColors.onPrimaryContainer,
-        secondary: AppColors.secondary,
+        secondary: AppTokens.tealSecondary,
         onSecondary: Colors.white,
         secondaryContainer: AppColors.secondaryContainer,
+        tertiary: AppTokens.amberWarning,
+        onTertiary: AppColors.brandGreenDark,
         surface: AppColors.surface,
         onSurface: AppColors.textPrimary,
         error: AppColors.error,
