@@ -1,110 +1,118 @@
 # Sign Saya
 
-Learn sign language with your camera: short, Duolingo-style practice loops
-with on-device hand tracking and transparent form-similarity feedback —
-feedback about how your handshape compares to a reference pose, stated
-honestly for what it is.
+Sign Saya is a Flutter app for practicing sign language with short,
+Duolingo-style lessons, flashcards, quizzes, spaced review, and a camera
+practice screen. The learning rules, content packs, and hand-pose matching
+math are built and tested in pure Dart. Live camera hand tracking is not yet
+wired in: the tracking seam exists, but wiring a live tracker waits on a
+Flutter SDK upgrade (see [Honest limitations](#honest-limitations)).
 
-## Overview
+## Honest limitations
 
-Static charts and videos can show a sign, but they cannot see the learner.
-Without feedback, beginners practice in the dark: a handshape can look
-"close enough" in a mirror and still be wrong. Sign Saya closes that loop
-with short lessons, flashcards and quizzes, and a camera practice flow that
-compares the learner's handshape against a reference pose on-device and
-reports it as form similarity — not as a fabricated score, and not as
-sign-recognition accuracy.
+Read this section before trusting any practice feedback.
 
-## Architecture
+- **Live hand tracking is pending the SDK upgrade.** The `HandTracker` seam,
+  the weighted `PoseMatcher` math, and the `FakeHandTracker` test double are
+  built and tested. Live `mediapipe_vision` wiring requires upgrading
+  Flutter 3.29.2 (current, pinned in CI) to 3.47+ and is the next milestone.
+  Until then, `CameraTestScreen` runs with `UnavailableHandTracker` by
+  default and falls back to an honest Self-check mode that shows no score.
+- **Form similarity, not recognition.** When a real tracker and a reference
+  pose are supplied, `PoseMatcher` reports how closely an observed handshape
+  matches the reference. That is a similarity score for practice feedback,
+  not a measure that a sign would be understood, and not a recognition
+  accuracy figure. No accuracy percentage is claimed anywhere in this app.
+- **Static, single-hand poses only.** Signs are modeled as held handshapes.
+  Movement trajectories, two-handed signs, facial grammar, and signing space
+  are out of scope in this version. Entries that need motion or two hands
+  are marked `cameraVerifiable: false` in the ASL pack.
+- **Content is pending Deaf-community review.** ASL entries are
+  `authorCaptured` — authored for this app and pending review by native Deaf
+  signers. They are a starting point for practice, not authoritative
+  teaching content. No certification or endorsement is claimed: there is no
+  TESDA certification, and the app is not published to any app store.
+- **FSL content is a prototype.** The Filipino Sign Language pack is
+  `experimental` with `prototype` provenance. Its entries assert only gloss
+  labels; handshape fields are explicit placeholders pending verification
+  against published sources and Deaf-community review. No FSL handshape is
+  copied from ASL and relabelled.
+- **On-device only.** Progress is stored locally with `shared_preferences`.
+  There is no backend, no account system, and no teacher portal in v1.
 
-The app is a single Flutter package with a feature-first screen layout and
-plain, testable layers underneath. The structure below reflects the actual
-`lib/` tree in this repository.
-
-| Path | Responsibility |
-| --- | --- |
-| `lib/screens/` | Feature screens, grouped by feature: `home/`, `learn/` (categories and lesson detail), `practice/` (practice home, flashcards, quiz), `dictionary/`, `profile/`, and `camera_test/`; `main_navigation_screen.dart` hosts them. |
-| `lib/models/` | Pure-Dart data models with no Flutter dependencies: `SignItem`, `LessonModule`, `QuizQuestion`, and `UserProgress`. |
-| `lib/core/` | Shared theme (`core/theme/`) and color constants (`core/constants/`). |
-| `lib/providers/` | `ProgressController` (a `ChangeNotifier`) owns XP, streak, level, and mastery state. |
-| `lib/services/` | `CameraService` wraps the `camera` package (front camera first); `GestureTesterService` drives the practice verification flow; `StorageService` persists progress with `shared_preferences`. |
-| `lib/data/` | Static content: `signs_dataset.dart` (the sign catalog) and `lessons_data.dart` (lesson modules and generated quiz questions). |
-| `lib/widgets/` | Reusable UI: sign cards, sign detail sheet, and the XP badge. |
-
-Target architecture: a feature-first layout with a pure-Dart `domain/`
-core, an `ml/` `HandTracker` seam for on-device tracking, and
-two-language `data/` packs (ASL and FSL). The current tree approximates
-that shape with pure-Dart `models/` and the `services/` seam, as noted
-below.
-
-Two orientation notes, stated plainly:
-
-- There is currently no separate `domain/` or `ml/` package in `lib/`. The
-  pure-Dart models plus the `services/` layer are the seam where domain
-  logic and on-device tracking live today; extracting a dedicated tracking
-  component (e.g. a `HandTracker` behind the services seam) is future work,
-  not present structure.
-- `pubspec.yaml` declares the `hand_landmarker` package, but it is not yet
-  wired into `lib/`. In the current build, `GestureTesterService` simulates
-  the verification sequence with timers while that integration is pending.
-  Treat any camera-practice result in this build as a placeholder flow, not
-  a live handshape measurement.
-
-Progress is stored locally on the device only. There is no backend, no
-account system, and no teacher portal in v1.
-
-## Content & Provenance
-
-| Pack | Status | Source |
-| --- | --- | --- |
-| ASL starter pack | `authorCaptured` | Author-assembled reference material for the starter catalog (alphabet, numbers, greetings, and everyday phrases in `lib/data/signs_dataset.dart`), pending review by native Deaf signers. |
-| Filipino Sign Language (FSL) pack | `experimental` / `prototype` | In development; not yet part of the shipped catalog. |
-
-Sign Saya is created in the context of RA 11106 (the Filipino Sign Language
-Act) in the Philippines. No TESDA certification or curriculum endorsement
-is claimed, and FSL content remains `experimental`/`prototype` until it has
-passed native Deaf signer review. Reference material captured by the author
-(`authorCaptured`) is a starting point for practice, not a substitute for
-learning from Deaf signers.
-
-## Honest Limitations
-
-Read these before trusting the feedback:
-
-- **Static, single-hand poses only in v1.** Signs are modeled as held
-  handshapes. Movement, two-handed signs, facial grammar, and signing space
-  are out of scope for this version.
-- **Form similarity, not recognition.** Practice feedback describes how
-  closely a handshape matches a reference pose. It is not a measure of
-  whether a sign would be understood, and it is not sign-recognition
-  accuracy.
-- **Simulated verification in the current build.** As noted above, the
-  camera practice flow currently runs on timers in `GestureTesterService`;
-  the on-device hand-tracking integration (`hand_landmarker`) is declared
-  but not yet connected. Do not cite practice results from this build as
-  measurements.
-- **No backend or teacher portal in v1.** Progress lives on the device via
-  `shared_preferences`. There are no accounts, cohorts, or instructor
-  dashboards.
-- **References pending native Deaf signer review.** Author-captured
-  (`authorCaptured`) references — and the planned `experimental` FSL
-  material — must be reviewed by native Deaf signers before being treated
-  as authoritative teaching content.
-
-## Local Setup
+## Quick run
 
 Requires Flutter 3.29.2 (the version pinned in CI; Dart 3.7).
 
 ```bash
 flutter pub get
-flutter analyze
-flutter test
+flutter analyze   # expected: No issues found!
+flutter test      # expected: all tests pass (185 tests)
 flutter run
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same three checks —
-`flutter pub get`, `flutter analyze`, and `flutter test` — on every push
-to `main` and every pull request.
+CI (`.github/workflows/ci.yml`) runs `flutter pub get`, `flutter analyze`,
+and `flutter test` on every push to `main` and every pull request.
+
+## Architecture
+
+The app is a single Flutter package. Learning rules and pose matching live
+in pure Dart so they can be tested without a camera, a Flutter binding, or
+platform services; screens and storage sit on top of those layers.
+
+| Path | Responsibility |
+| --- | --- |
+| `lib/domain/` | Pure-Dart learning core: XP rules (`xp_rules.dart`), hearts (`heart_rules.dart`, max 5, one refill per 30 minutes), date-only streak with freezes (`streak_rules.dart`, `date_only.dart`), unit/lesson unlocking (`unlocking_rules.dart`), achievements (`achievements.dart`), the immutable `ProgressState`, and the 5-box Leitner SRS (`srs/leitner_scheduler.dart`, `srs/srs_item.dart`). |
+| `lib/data/` | Content and persistence. `models/` defines `SignPack`, `SignEntry` (language-scoped ids such as `asl_sign_a`), `Unit`, `Lesson`, pack quiz questions, and `ContentProvenance`. `packs/asl_pack.dart` holds the shipped ASL pack; `packs/fsl_pack.dart` holds the experimental FSL prototype pack; `packs/pack_repository.dart` indexes both. `repositories/progress_repository.dart` persists a versioned v2 JSON payload and migrates legacy v1 keys via the pure `migrateV1` function. |
+| `lib/ml/` | Hand-tracking seam and matching math: the `HandTracker` interface and landmark types (`hand_tracker.dart`), `UnavailableHandTracker` for when no live tracker exists, wrist-relative scale normalization of 21 landmarks (`matching/landmark_normalizer.dart`), and the weighted geometric `PoseMatcher` with per-finger scores and a static `medianPose` helper (`matching/pose_matcher.dart`). |
+| `lib/screens/` | Feature screens hosted by `main_navigation_screen.dart`: `home/` (dashboard entry), `learn/` (Unit Path Map in `learn_categories_screen.dart`, lesson runner in `unit_detail_screen.dart`, plus the earlier module-based `lesson_detail_screen.dart`), `practice/` (practice home, flashcards, quiz, and the Leitner Review Queue in `review_queue_screen.dart`, which is never gated by hearts), `dictionary/` (ASL/FSL Dictionary with provenance badges), `profile/` (Profile/Progress dashboard), and `camera_test/` (`CameraTestScreen` with the Self-check fallback described above). |
+| `lib/providers/` | `ProgressController` (a `ChangeNotifier`) holds `ProgressState` and delegates every XP, heart, streak, unlocking, achievement, and SRS decision to `lib/domain/`. |
+| `lib/services/` | `CameraService` wraps the `camera` package (front camera first) with permission handling. It is currently the only file under `lib/services/`. |
+| `lib/models/`, `lib/data/signs_dataset.dart`, `lib/data/lessons_data.dart` | Earlier pure-Dart models and static datasets (`SignItem`, `LessonModule`, `UserProgress`, generated quiz questions). Still used by the home, flashcards, quiz, lesson-detail, and camera screens alongside the newer packs. |
+| `lib/core/`, `lib/widgets/` | Shared theme and color tokens, the provenance badge, sign cards, sign detail sheet, and XP badge. |
+
+Notes on the current state:
+
+- `ProgressController` derives the legacy `UserProgress` view from
+  `ProgressState`, so older screens keep working while the domain layer owns
+  the rules.
+- `pubspec.yaml` declares `hand_landmarker`, but no file under `lib/`
+  imports it. The planned live-tracking path is `mediapipe_vision` after the
+  Flutter 3.47+ upgrade; nothing in `lib/` imports that package today.
+- The Leitner scheduler uses five boxes (10 minutes, 1 day, 2 days, 4 days,
+  8 days; passing box 5 graduates an item). A shallow pass — correct but
+  shaky — is treated as a fail and resets the item to box 1.
+
+## Content and provenance
+
+| Pack | Status | Contents |
+| --- | --- | --- |
+| American Sign Language (`lib/data/packs/asl_pack.dart`) | `shipped` pack; every entry `authorCaptured` | 43 signs (alphabet, numbers, greetings, everyday phrases), 7 sequential units, 8 quiz questions. Handshape descriptions are authored for Sign Saya and pending review by native Deaf signers. |
+| Filipino Sign Language (`lib/data/packs/fsl_pack.dart`) | `experimental` pack; every entry `prototype` | 7 placeholder entries. Only gloss labels are asserted; `cameraVerifiable` is false throughout because there is no verified handshape to check against. |
+
+Sign Saya is created in the context of RA 11106 (the Filipino Sign Language
+Act) in the Philippines. That context is a reason to be careful, not a claim
+of approval: FSL material stays experimental until it has been verified
+against published sources and reviewed by the Deaf community.
+
+## Testing
+
+- `flutter analyze` — expected: `No issues found!`
+- `flutter test` — expected: all 185 tests pass.
+- `test/domain/` holds 92 pure-Dart unit tests covering XP, hearts, streaks,
+  unlocking, achievements, `DateOnly`, and the Leitner scheduler.
+- `test/ml/` covers `LandmarkNormalizer` and `PoseMatcher`; `test/data/`
+  covers pack integrity, provenance, and the v1-to-v2 progress migration;
+  `test/features/` covers the unit path, review queue, camera practice,
+  dictionary, and progress dashboard widgets. `test/support/` provides
+  `FakeHandTracker`, `FakeProgressRepository`, and landmark fixtures.
+
+## Next milestone
+
+Upgrade Flutter 3.29.2 to 3.47+, wire a live `mediapipe_vision`
+`HandTracker` behind the existing seam, and put the ASL references and FSL
+prototype through native Deaf signer review before treating any content as
+authoritative. See [docs/case-study.md](docs/case-study.md) for the
+engineering reasoning behind the current design.
 
 ## License
 
