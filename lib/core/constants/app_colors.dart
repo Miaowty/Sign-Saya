@@ -1,18 +1,48 @@
 import 'package:flutter/material.dart';
 
-class AppColors {
-  // Primary Palette (Teal & Emerald)
-  static const Color primary = Color(0xFF0D9488);
-  static const Color primaryLight = Color(0xFF14B8A6);
-  static const Color primaryDark = Color(0xFF0F766E);
-  static const Color primaryContainer = Color(0xFFCCFBF1);
-  static const Color onPrimaryContainer = Color(0xFF115E59);
+import '../theme/app_tokens.dart';
 
-  // Secondary Palette (Indigo / Violet)
-  static const Color secondary = Color(0xFF6366F1);
-  static const Color secondaryLight = Color(0xFF818CF8);
-  static const Color secondaryDark = Color(0xFF4F46E5);
-  static const Color secondaryContainer = Color(0xFFE0E7FF);
+/// App color constants.
+///
+/// Brand hex values live in `AppTokens` (theme layer) so this file and
+/// `AppTheme` share one source of truth. All pre-existing constant names
+/// are preserved; the primary family now follows the forest-green brand
+/// color and the secondary family follows the teal accent.
+class AppColors {
+  // Brand (forest green, from AppTokens)
+  static const Color brandGreen = AppTokens.brandGreen;
+  static const Color brandGreenDark = AppTokens.brandGreenDark;
+  static const Color brandGreenLight = AppTokens.brandGreenLight;
+  static const Color brandGreenContainer = AppTokens.brandGreenContainer;
+  static const Color onBrandGreenContainer = AppTokens.onBrandGreenContainer;
+
+  // Secondary accent (teal, from AppTokens)
+  static const Color tealSecondary = AppTokens.tealSecondary;
+  static const Color tealSecondaryLight = AppTokens.tealSecondaryLight;
+  static const Color tealSecondaryDark = AppTokens.tealSecondaryDark;
+  static const Color tealSecondaryContainer = AppTokens.tealSecondaryContainer;
+
+  // Prototype / warning amber (from AppTokens)
+  static const Color amberWarning = AppTokens.amberWarning;
+
+  // Legacy indigo accent, preserved for screens that used it directly.
+  static const Color indigo = Color(0xFF6366F1);
+  static const Color indigoLight = Color(0xFF818CF8);
+  static const Color indigoDark = Color(0xFF4F46E5);
+  static const Color indigoContainer = Color(0xFFE0E7FF);
+
+  // Primary Palette (forest green brand)
+  static const Color primary = AppTokens.brandGreen;
+  static const Color primaryLight = AppTokens.brandGreenLight;
+  static const Color primaryDark = AppTokens.brandGreenDark;
+  static const Color primaryContainer = AppTokens.brandGreenContainer;
+  static const Color onPrimaryContainer = AppTokens.onBrandGreenContainer;
+
+  // Secondary Palette (teal accent)
+  static const Color secondary = AppTokens.tealSecondary;
+  static const Color secondaryLight = AppTokens.tealSecondaryLight;
+  static const Color secondaryDark = AppTokens.tealSecondaryDark;
+  static const Color secondaryContainer = AppTokens.tealSecondaryContainer;
 
   // Accent & Gamification (Amber & Orange for XP and Streaks)
   static const Color accent = Color(0xFFF59E0B);
@@ -25,7 +55,7 @@ class AppColors {
   static const Color successContainer = Color(0xFFD1FAE5);
   static const Color error = Color(0xFFEF4444);
   static const Color errorContainer = Color(0xFFFEE2E2);
-  static const Color warning = Color(0xFFF59E0B);
+  static const Color warning = AppTokens.amberWarning;
   static const Color info = Color(0xFF3B82F6);
 
   // Background & Surfaces
@@ -44,4 +74,3 @@ class AppColors {
   static const Color overlayDark = Color(0x99000000);
   static const Color guideBorder = Color(0xFF2DD4BF);
 }
-
