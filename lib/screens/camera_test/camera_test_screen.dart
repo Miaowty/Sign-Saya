@@ -714,6 +714,16 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
             ],
           ),
         ),
+        if (_isLiveMode && widget.referencePose == null)
+          TextButton.icon(
+            onPressed: _isRecordingReference ? null : _startRecordingReference,
+            icon: const Icon(Icons.refresh_rounded, size: 16),
+            label: Text(
+              _isRecordingReference
+                  ? '${_calibrationFrames.length}/$_calibrationTargetFrames'
+                  : 'Re-record',
+            ),
+          ),
       ],
     );
   }

@@ -33,8 +33,10 @@ class PoseMatcher {
     // LandmarkNormalizer throws ArgumentError unless both poses have
     // exactly 21 finite landmarks with a non-degenerate scale.
     final normalizer = LandmarkNormalizer();
-    final normalizedObserved = normalizer.normalize(observed);
-    final normalizedReference = normalizer.normalize(reference);
+    final normalizedObserved = _alignToPalmFrame(normalizer.normalize(observed));
+    final normalizedReference = _alignToPalmFrame(
+      normalizer.normalize(reference),
+    );
 
     final distances = List<double>.generate(21, (index) {
       final a = normalizedObserved[index];
@@ -113,6 +115,56 @@ class PoseMatcher {
     }
     return value;
   }
+
+  /// Projects a wrist-centered, scale-normalized 21-point hand into its own
+  /// intrinsic palm frame (up = wrist->middle MCP, across = index MCP->pinky
+  /// MCP orthogonalized, normal = across x up) so hand tilt/rotation does not
+  /// penalize an otherwise correct handshape.
+  static List<Landmark3D> _alignToPalmFrame(List<Landmark3D> pts) {
+    final upRaw = pts[9]; // wrist is (0,0,0)
+    final upLen = _norm(upRaw);
+    if (upLen <= 1e-9) return pts;
+    final up = _div(upRaw, upLen);
+
+    final acrossRaw = Landmark3D(
+      pts[17].x - pts[5].x,
+      pts[17].y - pts[5].y,
+      pts[17].z - pts[5].z,
+    );
+    final proj = _dot(acrossRaw, up);
+    final acrossOrtho = Landmark3D(
+      acrossRaw.x - proj * up.x,
+      acrossRaw.y - proj * up.y,
+      acrossRaw.z - proj * up.z,
+    );
+    final acrossLen = _norm(acrossOrtho);
+    if (acrossLen <= 1e-9) return pts;
+    final across = _div(acrossOrtho, acrossLen);
+
+    final normal = _cross(across, up);
+    return List<Landmark3D>.generate(pts.length, (i) {
+      final p = pts[i];
+      return Landmark3D(
+        _dot(p, across),
+        _dot(p, up),
+        _dot(p, normal),
+      );
+    }, growable: false);
+  }
+
+  static double _dot(Landmark3D a, Landmark3D b) =>
+      a.x * b.x + a.y * b.y + a.z * b.z;
+
+  static double _norm(Landmark3D v) => math.sqrt(_dot(v, v));
+
+  static Landmark3D _div(Landmark3D v, double s) =>
+      Landmark3D(v.x / s, v.y / s, v.z / s);
+
+  static Landmark3D _cross(Landmark3D a, Landmark3D b) => Landmark3D(
+    a.y * b.z - a.z * b.y,
+    a.z * b.x - a.x * b.z,
+    a.x * b.y - a.y * b.x,
+  );
 
   static double _weightedMean(List<double> values, List<double> weights) {
     var weightedSum = 0.0;

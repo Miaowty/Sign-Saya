@@ -42,6 +42,28 @@ void main() {
       expect(result.passed, isTrue);
     });
 
+    test('rotated hand copy is invariant via palm-frame alignment', () {
+      const matcher = PoseMatcher();
+      final reference = fixtures.openPalm();
+      // Rotate every landmark 35 degrees around Z (hand tilt).
+      const cosA = 0.8191520442889918;
+      const sinA = 0.573576436351046;
+      final rotated = reference
+          .map(
+            (p) => Landmark3D(
+              p.x * cosA - p.y * sinA,
+              p.x * sinA + p.y * cosA,
+              p.z,
+            ),
+          )
+          .toList(growable: false);
+
+      final result = matcher.match(rotated, reference);
+
+      expect(result.score, closeTo(1.0, 1e-6));
+      expect(result.passed, isTrue);
+    });
+
     test('openPalm vs closedFist scores well below threshold', () {
       const matcher = PoseMatcher();
       final result = matcher.match(fixtures.openPalm(), fixtures.closedFist());

@@ -66,7 +66,17 @@ class WebMediapipeHandTracker implements HandTracker {
   HandTrackingAvailability get availability => _availability;
 
   @override
-  Stream<HandFrame> get frames => _runner.frames;
+  Stream<HandFrame> get frames => _runner.frames.map((frame) {
+    if (frame.imageWidth > 0 && frame.imageHeight > 0) {
+      return frame;
+    }
+    return HandFrame(
+      timestampMs: frame.timestampMs,
+      hands: frame.hands,
+      imageWidth: _video.videoWidth,
+      imageHeight: _video.videoHeight,
+    );
+  });
 
   @override
   Future<void> start() async {
