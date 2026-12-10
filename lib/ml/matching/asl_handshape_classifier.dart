@@ -3,6 +3,24 @@ import 'dart:math' as math;
 import '../hand_tracker.dart';
 import 'match_result.dart';
 
+/// Top predicted sign from [AslHandshapeClassifier.predictBest].
+class HandshapePrediction {
+  const HandshapePrediction({
+    required this.signId,
+    required this.score,
+    required this.margin,
+  });
+
+  /// Canonical sign id (e.g. `'sign_a'`, `'sign_l'`, `'num_5'`, `'phrase_ily'`).
+  final String signId;
+
+  /// Form-similarity score in `[0.0, 1.0]`.
+  final double score;
+
+  /// Score gap between the best and second-best candidate.
+  final double margin;
+}
+
 /// Pure-Dart 3D finger-geometry evaluator for static ASL handshapes.
 ///
 /// Works directly on MediaPipe's 21 3D `worldLandmarks` with zero training
@@ -51,9 +69,70 @@ class AslHandshapeClassifier {
     return signId;
   }
 
+  /// Default non-overlapping candidate set for free-sign auto-detection so
+  /// identical handshapes (e.g. `num_1` vs `sign_d`) don't tie with letters.
+  static const List<String> autoDetectCandidates = [
+    'sign_a',
+    'sign_b',
+    'sign_c',
+    'sign_d',
+    'sign_f',
+    'sign_i',
+    'sign_l',
+    'sign_o',
+    'sign_s',
+    'sign_u',
+    'sign_v',
+    'sign_w',
+    'sign_y',
+    'num_3',
+    'num_5',
+    'phrase_ily',
+  ];
+
   /// Returns `true` if [signId] has built-in 3D geometric rules.
   bool supportsSign(String signId) =>
       _supportedSlugs.contains(_normalizeSlug(signId));
+
+  /// Automatically identifies the closest matching static ASL sign for
+  /// [worldLandmarks] without requiring a pre-selected target sign.
+  ///
+  /// Returns `null` when no candidate meets [minScore].
+  HandshapePrediction? predictBest(
+    List<Landmark3D> worldLandmarks, {
+    Iterable<String> candidateIds = autoDetectCandidates,
+    double minScore = 0.78,
+  }) {
+    if (worldLandmarks.length != 21) return null;
+
+    String? bestId;
+    var bestScore = -1.0;
+    var secondScore = 0.0;
+
+    for (final id in candidateIds) {
+      final result = evaluate(id, worldLandmarks);
+      if (result == null) continue;
+      if (result.score > bestScore) {
+        if (bestScore >= 0) {
+          secondScore = bestScore;
+        }
+        bestScore = result.score;
+        bestId = id;
+      } else if (result.score > secondScore) {
+        secondScore = result.score;
+      }
+    }
+
+    if (bestId == null || bestScore < minScore) {
+      return null;
+    }
+
+    return HandshapePrediction(
+      signId: bestId,
+      score: bestScore,
+      margin: math.max(0.0, bestScore - secondScore),
+    );
+  }
 
   /// Evaluates [worldLandmarks] (21 MediaPipe 3D points) against the expected
   /// geometric handshape for [signId]. Returns `null` if [signId] is not
@@ -403,11 +482,12 @@ class AslHandshapeClassifier {
   }
 
   static double _scoreThumbUprightSide(_HandFeatures f) {
-    // For Letter A: thumb is straight (not tightly tucked into palm) and rests
-    // alongside the index finger rather than stuck far out sideways.
+    // For Letter A: thumb is straight, NOT tucked across the palm (away from
+    // pinky MCP), and rests alongside the index finger rather than stuck far out.
     final extScore = _scoreExtended(f.thumbExt);
+    final notTucked = _scoreSpread(f.thumbToPinkyMcp, minGood: 0.90);
     final sideScore = _scoreClose(f.thumbToIndexPip, maxGood: 0.85);
-    return (extScore * 0.65) + (sideScore * 0.35);
+    return (extScore * 0.45) + (notTucked * 0.30) + (sideScore * 0.25);
   }
 
   static double _scoreThumbExtendedOut(_HandFeatures f) {
@@ -417,8 +497,15 @@ class AslHandshapeClassifier {
   }
 
   static double _scoreTuckedThumb(_HandFeatures f) {
-    if (f.thumbToPinkyMcp <= 1.05) return 1.0;
-    return _clamp01(1.0 - (f.thumbToPinkyMcp - 1.05) * 1.4);
+    // Tucked thumb (B, S, E, I, D, etc.): thumb tip sits across the palm/middle
+    // finger rather than sticking straight up beside the index or out sideways.
+    final acrossPalm = f.thumbToPinkyMcp <= 0.85
+        ? 1.0
+        : _clamp01(1.0 - (f.thumbToPinkyMcp - 0.85) * 1.6);
+    final nearMiddle = f.thumbToMiddlePip <= 0.65
+        ? 1.0
+        : _clamp01(1.0 - (f.thumbToMiddlePip - 0.65) * 1.5);
+    return (acrossPalm * 0.55) + (nearMiddle * 0.45);
   }
 
   static double _clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
@@ -440,6 +527,7 @@ class _HandFeatures {
     required this.pinkyExt,
     required this.thumbToIndexTip,
     required this.thumbToIndexPip,
+    required this.thumbToMiddlePip,
     required this.thumbToPinkyMcp,
     required this.indexMiddleSpread,
   });
@@ -451,6 +539,7 @@ class _HandFeatures {
   final double pinkyExt;
   final double thumbToIndexTip;
   final double thumbToIndexPip;
+  final double thumbToMiddlePip;
   final double thumbToPinkyMcp;
   final double indexMiddleSpread;
 
@@ -463,6 +552,7 @@ class _HandFeatures {
       pinkyExt: _fingerExtension(pts, 17, 18, 19, 20),
       thumbToIndexTip: _dist(pts[4], pts[8]) / scale,
       thumbToIndexPip: _dist(pts[4], pts[6]) / scale,
+      thumbToMiddlePip: _dist(pts[4], pts[10]) / scale,
       thumbToPinkyMcp: _dist(pts[4], pts[17]) / scale,
       indexMiddleSpread: _dist(pts[8], pts[12]) / scale,
     );

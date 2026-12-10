@@ -71,4 +71,18 @@ void main() {
     expect(lResult, isNotNull);
     expect(lResult!.passed, isTrue);
   });
+
+  test('predictBest auto-detects A, L, D, and 5 without choosing a target', () {
+    final predA = classifier.predictBest(_letterAPose());
+    expect(predA?.signId, 'sign_a');
+
+    final predL = classifier.predictBest(fixtures.letterL());
+    expect(predL?.signId, 'sign_l');
+
+    final predD = classifier.predictBest(fixtures.pointIndex());
+    expect(predD?.signId, 'sign_d');
+
+    final pred5 = classifier.predictBest(fixtures.openPalm());
+    expect(pred5?.signId, 'num_5');
+  });
 }

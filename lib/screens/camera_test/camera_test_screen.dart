@@ -54,6 +54,11 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
 
   bool _isCameraReady = false;
   bool _isTrackerStarting = false;
+  bool _autoDetectMode = false;
+  HandshapePrediction? _autoPrediction;
+  SignItem? _detectedSign;
+  String? _pendingPredictionId;
+  int _pendingPredictionStreak = 0;
   MatchResult? _matchResult;
   List<List<Landmark2D>> _latestHandsLandmarks = const [];
   int _latestFrameWidth = 0;
@@ -85,6 +90,8 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   void initState() {
     super.initState();
     _selectedSign = widget.initialSign ?? SignsDataset.allSigns.first;
+    _autoDetectMode =
+        widget.initialSign == null && widget.referencePose == null;
     _handTracker = widget.handTracker ?? createPlatformHandTracker();
     _poseMatcher = widget.poseMatcher ?? const PoseMatcher();
     _poseRepository =
@@ -181,6 +188,52 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
         .map((h) => h.imageLandmarks)
         .toList(growable: false);
     final hand = frame.hands.first;
+
+    if (_autoDetectMode) {
+      final pred = _handshapeClassifier.predictBest(hand.worldLandmarks);
+      if (pred == null) {
+        _pendingPredictionId = null;
+        _pendingPredictionStreak = 0;
+        setState(() {
+          _latestHandsLandmarks = allImageLandmarks;
+          _latestFrameWidth = frame.imageWidth;
+          _latestFrameHeight = frame.imageHeight;
+          _autoPrediction = null;
+          _detectedSign = null;
+        });
+        return;
+      }
+
+      if (pred.signId == _pendingPredictionId) {
+        _pendingPredictionStreak++;
+      } else {
+        _pendingPredictionId = pred.signId;
+        _pendingPredictionStreak = 1;
+      }
+
+      final confirmed = _pendingPredictionStreak >= 3;
+      SignItem? matchedSign;
+      if (confirmed) {
+        for (final s in SignsDataset.allSigns) {
+          if (s.id == pred.signId) {
+            matchedSign = s;
+            break;
+          }
+        }
+      }
+
+      setState(() {
+        _latestHandsLandmarks = allImageLandmarks;
+        _latestFrameWidth = frame.imageWidth;
+        _latestFrameHeight = frame.imageHeight;
+        if (confirmed) {
+          _autoPrediction = pred;
+          _detectedSign = matchedSign;
+        }
+      });
+      return;
+    }
+
     if (_isRecordingReference) {
       _calibrationFrames.add(hand.worldLandmarks);
       if (_calibrationFrames.length >= _calibrationTargetFrames) {
@@ -253,6 +306,9 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
 
   void _selectSign(SignItem sign) {
     setState(() {
+      _autoDetectMode = false;
+      _autoPrediction = null;
+      _detectedSign = null;
       _selectedSign = sign;
       _matchResult = null;
       _savedReferencePose = null;
@@ -264,6 +320,19 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     if (widget.referencePose == null) {
       _loadSavedPose(sign.id);
     }
+  }
+
+  void _enableAutoDetect() {
+    setState(() {
+      _autoDetectMode = true;
+      _autoPrediction = null;
+      _detectedSign = null;
+      _pendingPredictionId = null;
+      _pendingPredictionStreak = 0;
+      _matchResult = null;
+      _isRecordingReference = false;
+      _calibrationFrames.clear();
+    });
   }
 
   @override
@@ -417,10 +486,44 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                     height: 48,
                     child: ListView.builder(
                       scrollDirection: Axis.horizontal,
-                      itemCount: SignsDataset.allSigns.length,
+                      itemCount: SignsDataset.allSigns.length + 1,
                       itemBuilder: (ctx, index) {
-                        final sign = SignsDataset.allSigns[index];
-                        final isSelected = sign.id == _selectedSign.id;
+                        if (index == 0) {
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8.0),
+                            child: ChoiceChip(
+                              label: Text(
+                                'Auto',
+                                style: TextStyle(
+                                  color:
+                                      _autoDetectMode
+                                          ? Colors.white
+                                          : Colors.white70,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              selected: _autoDetectMode,
+                              selectedColor: AppColors.secondary,
+                              backgroundColor: Colors.black45,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(
+                                  color:
+                                      _autoDetectMode
+                                          ? AppColors.secondary
+                                          : Colors.white24,
+                                ),
+                              ),
+                              onSelected: (selected) {
+                                if (selected) _enableAutoDetect();
+                              },
+                            ),
+                          );
+                        }
+                        final sign = SignsDataset.allSigns[index - 1];
+                        final isSelected =
+                            !_autoDetectMode && sign.id == _selectedSign.id;
                         return Padding(
                           padding: const EdgeInsets.only(right: 8.0),
                           child: ChoiceChip(
@@ -481,9 +584,11 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                   ),
                   child: SingleChildScrollView(
                     child:
-                        _isLiveMode
-                            ? _buildLivePanel()
-                            : _buildSelfCheckPanel(),
+                        _autoDetectMode && _isTrackerReady
+                            ? _buildAutoDetectPanel()
+                            : (_isLiveMode
+                                ? _buildLivePanel()
+                                : _buildSelfCheckPanel()),
                   ),
                 ),
               ),
@@ -491,6 +596,102 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildAutoDetectPanel() {
+    final pred = _autoPrediction;
+    final sign = _detectedSign;
+    final hasHand = _latestHandsLandmarks.isNotEmpty;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color:
+                    sign != null
+                        ? AppColors.successContainer
+                        : AppColors.primaryContainer,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Center(
+                child: Text(
+                  sign?.symbol ?? '?',
+                  style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w900,
+                    color:
+                        sign != null
+                            ? AppColors.success
+                            : AppColors.primaryDark,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    sign != null ? sign.title : 'Auto-Detect Mode',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    pred != null && sign != null
+                        ? 'Form match: ${(pred.score * 100).round()}%'
+                        : (hasHand
+                            ? 'Hold a clear ASL handshape steady...'
+                            : 'Show your hand anywhere in view'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color:
+                          sign != null
+                              ? AppColors.success
+                              : AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (pred != null) ...[
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: pred.score,
+              minHeight: 8,
+              backgroundColor: AppColors.cardBorder,
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                AppColors.success,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        const Text(
+          'Recognizes static ASL signs: A, B, C, D, F, I, L, O, S, U, V, W, Y, 3, 5, ILY — or tap any letter above to practice a specific sign.',
+          style: TextStyle(
+            fontSize: 12,
+            color: AppColors.textSecondary,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
     );
   }
 
