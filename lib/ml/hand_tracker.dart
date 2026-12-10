@@ -64,8 +64,15 @@ class HandObservation {
 class HandFrame {
   final int timestampMs;
   final List<HandObservation> hands;
+  final int imageWidth;
+  final int imageHeight;
 
-  const HandFrame({required this.timestampMs, required this.hands});
+  const HandFrame({
+    required this.timestampMs,
+    required this.hands,
+    this.imageWidth = 0,
+    this.imageHeight = 0,
+  });
 }
 
 abstract interface class HandTracker {

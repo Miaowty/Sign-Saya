@@ -48,6 +48,8 @@ HandFrame mapHandLandmarkerResult(HandLandmarkerResult result) {
   return HandFrame(
     timestampMs: result.timestampMilliseconds ?? 0,
     hands: observations,
+    imageWidth: result.imageWidth,
+    imageHeight: result.imageHeight,
   );
 }
 
@@ -81,7 +83,7 @@ class MediapipeHandLandmarkerRunner {
         HandLandmarkerOptions(
           model: VisionModels.handLandmarker,
           runningMode: RunningMode.liveStream,
-          numHands: 1,
+          numHands: 2,
         ),
       );
       _landmarker = landmarker;

@@ -52,7 +52,9 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   bool _isCameraReady = false;
   bool _isTrackerStarting = false;
   MatchResult? _matchResult;
-  List<Landmark2D>? _latestImageLandmarks;
+  List<List<Landmark2D>> _latestHandsLandmarks = const [];
+  int _latestFrameWidth = 0;
+  int _latestFrameHeight = 0;
   ReferencePose? _savedReferencePose;
   bool _isRecordingReference = false;
   final List<List<Landmark3D>> _calibrationFrames = [];
@@ -159,14 +161,17 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   void _onFrame(HandFrame frame) {
     if (!mounted) return;
     if (frame.hands.isEmpty) {
-      if (_latestImageLandmarks != null) {
+      if (_latestHandsLandmarks.isNotEmpty) {
         setState(() {
-          _latestImageLandmarks = null;
+          _latestHandsLandmarks = const [];
         });
       }
       return;
     }
 
+    final allImageLandmarks = frame.hands
+        .map((h) => h.imageLandmarks)
+        .toList(growable: false);
     final hand = frame.hands.first;
     if (_isRecordingReference) {
       _calibrationFrames.add(hand.worldLandmarks);
@@ -174,7 +179,9 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
         _finishRecordingReference();
       } else {
         setState(() {
-          _latestImageLandmarks = hand.imageLandmarks;
+          _latestHandsLandmarks = allImageLandmarks;
+          _latestFrameWidth = frame.imageWidth;
+          _latestFrameHeight = frame.imageHeight;
         });
       }
       return;
@@ -183,7 +190,9 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     final reference = _activeReferencePose;
     if (reference == null) {
       setState(() {
-        _latestImageLandmarks = hand.imageLandmarks;
+        _latestHandsLandmarks = allImageLandmarks;
+        _latestFrameWidth = frame.imageWidth;
+        _latestFrameHeight = frame.imageHeight;
       });
       return;
     }
@@ -205,7 +214,9 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
       _passedAwarded = true;
     }
     setState(() {
-      _latestImageLandmarks = hand.imageLandmarks;
+      _latestHandsLandmarks = allImageLandmarks;
+      _latestFrameWidth = frame.imageWidth;
+      _latestFrameHeight = frame.imageHeight;
       _matchResult = result;
     });
     if (shouldAward) {
@@ -258,7 +269,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     }
     if (!_isLiveMode) {
       if (_isTrackerReady) {
-        return _latestImageLandmarks != null
+        return _latestHandsLandmarks.isNotEmpty
             ? 'Hand detected — record a reference pose to score'
             : 'Show your hand anywhere in view';
       }
@@ -276,7 +287,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     if (_isLiveMode && result != null) {
       return result.passed ? AppColors.success : AppColors.error;
     }
-    if (_latestImageLandmarks != null) {
+    if (_latestHandsLandmarks.isNotEmpty) {
       return AppColors.success;
     }
     return AppColors.textSecondary;
@@ -292,20 +303,21 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
           children: [
             Positioned.fill(
               child:
-                  platformPreview != null
-                      ? platformPreview
-                      : (widget.enableCameraPreview &&
-                              _isCameraReady &&
-                              _cameraService.controller != null
-                          ? CameraPreview(_cameraService.controller!)
-                          : _buildPreviewPlaceholder()),
+                  platformPreview ??
+                  (widget.enableCameraPreview &&
+                          _isCameraReady &&
+                          _cameraService.controller != null
+                      ? CameraPreview(_cameraService.controller!)
+                      : _buildPreviewPlaceholder()),
             ),
-            if (_latestImageLandmarks != null)
+            if (_latestHandsLandmarks.isNotEmpty)
               Positioned.fill(
                 child: IgnorePointer(
                   child: CustomPaint(
                     painter: HandLandmarkPainter(
-                      landmarks: _latestImageLandmarks!,
+                      hands: _latestHandsLandmarks,
+                      sourceWidth: _latestFrameWidth,
+                      sourceHeight: _latestFrameHeight,
                     ),
                   ),
                 ),
