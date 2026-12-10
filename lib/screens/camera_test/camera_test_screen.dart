@@ -1,20 +1,34 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
+
 import '../../core/constants/app_colors.dart';
 import '../../models/sign_item.dart';
 import '../../data/signs_dataset.dart';
 import '../../services/camera_service.dart';
-import '../../services/gesture_tester_service.dart';
 import '../../providers/progress_controller.dart';
+import '../../ml/hand_tracker.dart';
+import '../../ml/unavailable_hand_tracker.dart';
+import '../../ml/matching/match_result.dart';
+import '../../ml/matching/pose_matcher.dart';
 
 class CameraTestScreen extends StatefulWidget {
   final SignItem? initialSign;
   final ProgressController progressController;
+  final HandTracker? handTracker;
+  final PoseMatcher? poseMatcher;
+  final List<Landmark3D>? referencePose;
+  final bool enableCameraPreview;
 
   const CameraTestScreen({
     super.key,
     this.initialSign,
     required this.progressController,
+    this.handTracker,
+    this.poseMatcher,
+    this.referencePose,
+    this.enableCameraPreview = true,
   });
 
   @override
@@ -23,20 +37,37 @@ class CameraTestScreen extends StatefulWidget {
 
 class _CameraTestScreenState extends State<CameraTestScreen> {
   final CameraService _cameraService = CameraService();
-  final GestureTesterService _gestureTester = GestureTesterService();
 
   late SignItem _selectedSign;
+  late HandTracker _handTracker;
+  late PoseMatcher _poseMatcher;
+
   bool _isCameraReady = false;
-  VerificationResult _currentResult = const VerificationResult(
-    state: VerificationState.idle,
-    message: 'Press "Start Test" when ready',
-  );
+  MatchResult? _matchResult;
+  bool _passedAwarded = false;
+  bool _selfCheckAwarded = false;
+  StreamSubscription<HandFrame>? _frameSubscription;
+
+  bool get _isLiveMode =>
+      _handTracker.availability == HandTrackingAvailability.ready &&
+      widget.referencePose != null;
 
   @override
   void initState() {
     super.initState();
     _selectedSign = widget.initialSign ?? SignsDataset.allSigns.first;
-    _initCamera();
+    _handTracker =
+        widget.handTracker ??
+        const UnavailableHandTracker(
+          HandTrackingAvailability.runtimeUnavailable,
+        );
+    _poseMatcher = widget.poseMatcher ?? const PoseMatcher();
+    if (widget.enableCameraPreview) {
+      _initCamera();
+    }
+    if (_isLiveMode) {
+      _startTracking();
+    }
   }
 
   Future<void> _initCamera() async {
@@ -48,145 +79,100 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     }
   }
 
+  void _startTracking() {
+    _handTracker.start();
+    _frameSubscription = _handTracker.frames.listen(_onFrame);
+  }
+
+  void _onFrame(HandFrame frame) {
+    if (!mounted || frame.hands.isEmpty) {
+      return;
+    }
+    final reference = widget.referencePose;
+    if (reference == null) {
+      return;
+    }
+    MatchResult result;
+    try {
+      result = _poseMatcher.compare(
+        frame.hands.first.worldLandmarks,
+        reference,
+      );
+    } on ArgumentError {
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    final shouldAward = result.passed && !_passedAwarded;
+    if (result.passed) {
+      _passedAwarded = true;
+    }
+    setState(() {
+      _matchResult = result;
+    });
+    if (shouldAward) {
+      widget.progressController.recordCameraTestPassed(
+        signId: _selectedSign.id,
+      );
+    }
+  }
+
+  void _onSelfCheck() {
+    if (_selfCheckAwarded) {
+      return;
+    }
+    setState(() {
+      _selfCheckAwarded = true;
+    });
+    widget.progressController.addXp(5);
+  }
+
+  void _selectSign(SignItem sign) {
+    setState(() {
+      _selectedSign = sign;
+      _matchResult = null;
+      _passedAwarded = false;
+      _selfCheckAwarded = false;
+    });
+  }
+
   @override
   void dispose() {
-    _gestureTester.cancel();
-    _cameraService.dispose();
+    _frameSubscription?.cancel();
+    _handTracker.stop();
+    _handTracker.dispose();
+    if (widget.enableCameraPreview) {
+      _cameraService.dispose();
+    }
     super.dispose();
   }
 
-  void _startVerification() {
-    _gestureTester.startVerification(
-      targetSign: _selectedSign,
-      onUpdate: (result) {
-        if (mounted) {
-          setState(() {
-            _currentResult = result;
-          });
-        }
-      },
-      onComplete: (earnedXp) {
-        widget.progressController.recordCameraTestPassed(signId: _selectedSign.id);
-        _showSuccessDialog(earnedXp);
-      },
-    );
+  String get _statusMessage {
+    if (!_isLiveMode) {
+      return 'Follow the reference steps below';
+    }
+    final result = _matchResult;
+    if (result == null) {
+      return 'Show your hand inside the guide box';
+    }
+    return result.passed ? 'Sign Matched' : 'Adjust your hand';
   }
 
-  void _showSuccessDialog(int earnedXp) {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 80,
-              height: 80,
-              decoration: const BoxDecoration(
-                color: AppColors.successContainer,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.check_circle_rounded, color: AppColors.success, size: 48),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Sign Verified!',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'You successfully matched "${_selectedSign.title}" with ${_currentResult.accuracyPercent}% accuracy!',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 14,
-                color: AppColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.accent.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.bolt_rounded, color: AppColors.accentDark, size: 20),
-                  const SizedBox(width: 6),
-                  Text(
-                    '+$earnedXp XP Earned',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.accentDark,
-                      fontSize: 15,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _gestureTester.cancel();
-                      setState(() {
-                        _currentResult = const VerificationResult(
-                          state: VerificationState.idle,
-                          message: 'Press "Start Test" when ready',
-                        );
-                      });
-                    },
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                    child: const Text('Practice Again'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _selectNextSign();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                    child: const Text('Next Sign'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
+  Color _getGuideBoxColor() {
+    final result = _matchResult;
+    if (!_isLiveMode || result == null) {
+      return AppColors.guideBorder;
+    }
+    return result.passed ? AppColors.success : AppColors.error;
   }
 
-  void _selectNextSign() {
-    final currentIndex = SignsDataset.allSigns.indexWhere((s) => s.id == _selectedSign.id);
-    final nextIndex = (currentIndex + 1) % SignsDataset.allSigns.length;
-    setState(() {
-      _selectedSign = SignsDataset.allSigns[nextIndex];
-      _currentResult = const VerificationResult(
-        state: VerificationState.idle,
-        message: 'Press "Start Test" when ready',
-      );
-    });
+  Color _getStatusColor() {
+    final result = _matchResult;
+    if (_isLiveMode && result != null) {
+      return result.passed ? AppColors.success : AppColors.error;
+    }
+    return AppColors.textSecondary;
   }
 
   @override
@@ -196,29 +182,25 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
       body: SafeArea(
         child: Stack(
           children: [
-            // 1. Camera Live Feed or Fallback Simulator
             Positioned.fill(
-              child: _isCameraReady && _cameraService.controller != null
-                  ? CameraPreview(_cameraService.controller!)
-                  : _buildCameraSimulatorFallback(),
+              child:
+                  widget.enableCameraPreview &&
+                          _isCameraReady &&
+                          _cameraService.controller != null
+                      ? CameraPreview(_cameraService.controller!)
+                      : _buildPreviewPlaceholder(),
             ),
-
-            // 2. Target Guide Box Overlay
             Positioned.fill(
               child: Center(
                 child: Container(
                   width: 260,
                   height: 320,
                   decoration: BoxDecoration(
-                    border: Border.all(
-                      color: _getGuideBoxColor(),
-                      width: 3,
-                    ),
+                    border: Border.all(color: _getGuideBoxColor(), width: 3),
                     borderRadius: BorderRadius.circular(28),
                   ),
                   child: Stack(
                     children: [
-                      // Hand Silhouette Hint / Icon
                       Center(
                         child: Opacity(
                           opacity: 0.25,
@@ -229,19 +211,22 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                           ),
                         ),
                       ),
-                      // Progress bar overlay if holding
-                      if (_currentResult.state == VerificationState.holding)
+                      if (_isLiveMode && _matchResult != null)
                         Positioned(
                           bottom: 0,
                           left: 0,
                           right: 0,
                           child: ClipRRect(
-                            borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
+                            borderRadius: const BorderRadius.vertical(
+                              bottom: Radius.circular(24),
+                            ),
                             child: LinearProgressIndicator(
-                              value: _currentResult.progress,
+                              value: _matchResult!.score,
                               minHeight: 8,
                               backgroundColor: Colors.transparent,
-                              valueColor: const AlwaysStoppedAnimation<Color>(AppColors.success),
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                AppColors.success,
+                              ),
                             ),
                           ),
                         ),
@@ -250,8 +235,6 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                 ),
               ),
             ),
-
-            // 3. Top Floating App Bar & Target Sign Selector
             Positioned(
               top: 12,
               left: 16,
@@ -267,24 +250,37 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: IconButton(
-                          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                          icon: const Icon(
+                            Icons.arrow_back_rounded,
+                            color: Colors.white,
+                          ),
                           onPressed: () => Navigator.pop(context),
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.black54,
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(color: Colors.white24),
                         ),
-                        child: const Row(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.videocam_rounded, color: AppColors.guideBorder, size: 18),
-                            SizedBox(width: 6),
+                            const Icon(
+                              Icons.videocam_rounded,
+                              color: AppColors.guideBorder,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 6),
                             Text(
-                              'Live Camera Testing',
-                              style: TextStyle(
+                              _isLiveMode
+                                  ? 'Live Camera Testing'
+                                  : 'Practice Mode',
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13,
@@ -299,18 +295,22 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: IconButton(
-                          icon: const Icon(Icons.flip_camera_ios_rounded, color: Colors.white),
-                          onPressed: () async {
-                            await _cameraService.switchCamera();
-                            setState(() {});
-                          },
+                          icon: const Icon(
+                            Icons.flip_camera_ios_rounded,
+                            color: Colors.white,
+                          ),
+                          onPressed:
+                              widget.enableCameraPreview
+                                  ? () async {
+                                    await _cameraService.switchCamera();
+                                    setState(() {});
+                                  }
+                                  : null,
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 12),
-
-                  // Horizontal Quick Sign Selector
                   SizedBox(
                     height: 48,
                     child: ListView.builder(
@@ -325,7 +325,8 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                             label: Text(
                               sign.symbol,
                               style: TextStyle(
-                                color: isSelected ? Colors.white : Colors.white70,
+                                color:
+                                    isSelected ? Colors.white : Colors.white70,
                                 fontWeight: FontWeight.w800,
                                 fontSize: 16,
                               ),
@@ -336,19 +337,15 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                               side: BorderSide(
-                                color: isSelected ? AppColors.primary : Colors.white24,
+                                color:
+                                    isSelected
+                                        ? AppColors.primary
+                                        : Colors.white24,
                               ),
                             ),
                             onSelected: (selected) {
                               if (selected) {
-                                _gestureTester.cancel();
-                                setState(() {
-                                  _selectedSign = sign;
-                                  _currentResult = const VerificationResult(
-                                    state: VerificationState.idle,
-                                    message: 'Press "Start Test" when ready',
-                                  );
-                                });
+                                _selectSign(sign);
                               }
                             },
                           ),
@@ -359,8 +356,6 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                 ],
               ),
             ),
-
-            // 4. Bottom Controls & Feedback Panel
             Positioned(
               bottom: 16,
               left: 16,
@@ -378,117 +373,16 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                     ),
                   ],
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Target Sign summary
-                    Row(
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: AppColors.primaryContainer,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Center(
-                            child: Text(
-                              _selectedSign.symbol,
-                              style: const TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w900,
-                                color: AppColors.primaryDark,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Target: ${_selectedSign.title}',
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                              Text(
-                                _currentResult.message,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: _getStatusColor(),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Feedback tip
-                    if (_currentResult.feedbackTip.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceVariant,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.info_rounded, color: AppColors.primary, size: 16),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _currentResult.feedbackTip,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-
-                    // Test Action Button
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: _currentResult.state == VerificationState.holding
-                            ? null
-                            : _startVerification,
-                        icon: Icon(
-                          _currentResult.state == VerificationState.idle
-                              ? Icons.play_arrow_rounded
-                              : Icons.refresh_rounded,
-                          size: 22,
-                        ),
-                        label: Text(
-                          _currentResult.state == VerificationState.idle
-                              ? 'Start Test'
-                              : 'Retest Sign',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(context).size.height * 0.55,
+                  ),
+                  child: SingleChildScrollView(
+                    child:
+                        _isLiveMode
+                            ? _buildLivePanel()
+                            : _buildSelfCheckPanel(),
+                  ),
                 ),
               ),
             ),
@@ -498,40 +392,231 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     );
   }
 
-  Color _getGuideBoxColor() {
-    switch (_currentResult.state) {
-      case VerificationState.idle:
-        return AppColors.guideBorder;
-      case VerificationState.searchingHand:
-        return Colors.amber;
-      case VerificationState.analyzingPose:
-        return AppColors.info;
-      case VerificationState.holding:
-        return AppColors.success;
-      case VerificationState.success:
-        return AppColors.success;
-      case VerificationState.failed:
-        return AppColors.error;
-    }
+  Widget _buildLivePanel() {
+    final result = _matchResult;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildTargetRow(),
+        const SizedBox(height: 12),
+        if (result != null) ...[
+          Text(
+            'Form similarity: ${(result.score * 100).round()}%',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: result.score,
+            minHeight: 8,
+            backgroundColor: AppColors.surfaceVariant,
+            valueColor: AlwaysStoppedAnimation<Color>(
+              result.passed ? AppColors.success : AppColors.accentDark,
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (!result.passed && result.feedbackHints.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceVariant,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final hint in result.feedbackHints) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.info_rounded,
+                          color: AppColors.primary,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            hint,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
   }
 
-  Color _getStatusColor() {
-    switch (_currentResult.state) {
-      case VerificationState.idle:
-        return AppColors.textSecondary;
-      case VerificationState.searchingHand:
-        return AppColors.accentDark;
-      case VerificationState.analyzingPose:
-        return AppColors.info;
-      case VerificationState.holding:
-      case VerificationState.success:
-        return AppColors.success;
-      case VerificationState.failed:
-        return AppColors.error;
-    }
+  Widget _buildSelfCheckPanel() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceVariant,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.info_rounded, color: AppColors.primary, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Hand tracking unavailable — Self-check mode',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _buildTargetRow(),
+        const SizedBox(height: 12),
+        const Text(
+          'Live hand tracking is unavailable, so no score is shown. '
+          'Practice using the reference steps, then record your practice.',
+          style: TextStyle(
+            fontSize: 13,
+            color: AppColors.textSecondary,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 12),
+        for (final step in _selectedSign.fingerSteps) ...[
+          Text(
+            '• $step',
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
+        Text(
+          'Palm orientation: ${_selectedSign.palmOrientation}',
+          style: const TextStyle(
+            fontSize: 13,
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Tip: ${_selectedSign.tips}',
+          style: const TextStyle(
+            fontSize: 13,
+            color: AppColors.textSecondary,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton(
+            onPressed: _onSelfCheck,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            child: const Text(
+              'I practiced this sign',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+        if (_selfCheckAwarded) ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Self-check recorded',
+            style: TextStyle(
+              fontSize: 13,
+              color: AppColors.success,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
-  Widget _buildCameraSimulatorFallback() {
+  Widget _buildTargetRow() {
+    return Row(
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: AppColors.primaryContainer,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Center(
+            child: Text(
+              _selectedSign.symbol,
+              style: const TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w900,
+                color: AppColors.primaryDark,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Target: ${_selectedSign.title}',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              Text(
+                _statusMessage,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _getStatusColor(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPreviewPlaceholder() {
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -550,21 +635,22 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
                 color: Colors.white.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.camera_alt_outlined, color: Colors.white70, size: 54),
+              child: const Icon(
+                Icons.camera_alt_outlined,
+                color: Colors.white70,
+                size: 54,
+              ),
             ),
             const SizedBox(height: 16),
-            const Text(
-              'Camera Stream Active',
-              style: TextStyle(
+            Text(
+              widget.enableCameraPreview
+                  ? 'Camera unavailable'
+                  : 'Camera preview disabled',
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
               ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Simulating vision detection feed for testing',
-              style: TextStyle(color: Colors.white54, fontSize: 13),
             ),
           ],
         ),
@@ -572,4 +658,3 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
     );
   }
 }
-
