@@ -1,38 +1,65 @@
 import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
-import '../../data/signs_dataset.dart';
-import '../../data/lessons_data.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/provenance_badge.dart';
+import '../../data/models/sign_entry.dart' as sign_entry;
+import '../../data/models/sign_language.dart';
+import '../../data/models/sign_pack.dart';
+import '../../data/models/unit.dart';
+import '../../data/packs/asl_pack.dart';
+import '../../data/packs/pack_repository.dart';
+import '../../domain/unlocking_rules.dart';
 import '../../models/sign_item.dart';
-import '../../models/lesson_category.dart';
 import '../../providers/progress_controller.dart';
 import '../../widgets/xp_counter_badge.dart';
 import '../../widgets/sign_detail_sheet.dart';
 import '../camera_test/camera_test_screen.dart';
-import '../learn/lesson_detail_screen.dart';
+import '../learn/unit_detail_screen.dart';
 import '../practice/quiz_screen.dart';
 import '../practice/flashcards_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   final ProgressController progressController;
   final Function(int) onNavigateTab;
+  final PackRepository? packRepository;
 
   const HomeScreen({
     super.key,
     required this.progressController,
     required this.onNavigateTab,
+    this.packRepository,
   });
+
+  PackRepository get _packRepository =>
+      packRepository ?? PackRepository.instance;
 
   @override
   Widget build(BuildContext context) {
-    final dailySign = SignsDataset.allSigns[DateTime.now().day % SignsDataset.allSigns.length];
-    final nextLesson = LessonsData.modules.firstWhere(
-      (m) => !progressController.completedLessons.contains(m.id),
-      orElse: () => LessonsData.modules.first,
-    );
-
     return ListenableBuilder(
       listenable: progressController,
       builder: (context, _) {
+        final repository = _packRepository;
+        final homePack = repository.packFor(SignLanguage.asl) ?? aslPack;
+        final dailySign =
+            homePack.signs.isEmpty
+                ? aslPack.signs.first
+                : homePack.signs[DateTime.now().day % homePack.signs.length];
+        final sortedUnits = [...homePack.units]
+          ..sort((a, b) => a.order.compareTo(b.order));
+        final completedUnitIds = progressController.state.completedUnitIds;
+        Unit? resumeUnit;
+        for (final unit in sortedUnits) {
+          if (!completedUnitIds.contains(unit.id) &&
+              isUnitUnlocked(
+                unit.id,
+                unit.prerequisiteUnitId,
+                completedUnitIds,
+              )) {
+            resumeUnit = unit;
+            break;
+          }
+        }
+        resumeUnit ??= sortedUnits.isEmpty ? null : sortedUnits.last;
         return Scaffold(
           backgroundColor: AppColors.background,
           appBar: AppBar(
@@ -78,12 +105,8 @@ class HomeScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Hero Camera Testing Banner
-                  _buildCameraHeroBanner(context, dailySign),
-                  const SizedBox(height: 24),
-
-                  // Daily Sign of the Day Spotlight
-                  _buildDailySignCard(context, dailySign),
+                  // Today's Progress Strip
+                  _buildTodayProgressStrip(),
                   const SizedBox(height: 24),
 
                   // Continue Learning Section
@@ -111,7 +134,16 @@ class HomeScreen extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  _buildContinueLessonCard(context, nextLesson),
+                  if (resumeUnit != null)
+                    _buildContinueUnitCard(context, resumeUnit, homePack),
+                  const SizedBox(height: 24),
+
+                  // Hero Camera Testing Banner
+                  _buildCameraHeroBanner(context, _toSignItem(dailySign)),
+                  const SizedBox(height: 24),
+
+                  // Daily Sign of the Day Spotlight
+                  _buildDailySignCard(context, dailySign),
                   const SizedBox(height: 28),
 
                   // Quick Practice Shortcuts
@@ -138,9 +170,10 @@ class HomeScreen extends StatelessWidget {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) => QuizScreen(
-                                  progressController: progressController,
-                                ),
+                                builder:
+                                    (_) => QuizScreen(
+                                      progressController: progressController,
+                                    ),
                               ),
                             );
                           },
@@ -159,9 +192,10 @@ class HomeScreen extends StatelessWidget {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) => FlashcardsScreen(
-                                  progressController: progressController,
-                                ),
+                                builder:
+                                    (_) => FlashcardsScreen(
+                                      progressController: progressController,
+                                    ),
                               ),
                             );
                           },
@@ -178,13 +212,175 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildTodayProgressStrip() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                "Today's Progress",
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.errorContainer,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.favorite_rounded,
+                      color: AppColors.error,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '${progressController.hearts}/5',
+                      style: const TextStyle(
+                        color: AppColors.error,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${progressController.xpToday} / 50 XP',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () => onNavigateTab(2),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondaryContainer,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.schedule_rounded,
+                          color: AppColors.secondaryDark,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${progressController.dueReviewItems.length} due',
+                          style: const TextStyle(
+                            color: AppColors.secondaryDark,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Text(
+                          'Due Reviews',
+                          style: TextStyle(
+                            color: AppColors.secondaryDark,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: progressController.dailyGoalProgress,
+              backgroundColor: AppColors.surfaceVariant,
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                AppColors.primary,
+              ),
+              minHeight: 8,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  SignItem _toSignItem(sign_entry.SignEntry sign) {
+    final category = switch (sign.category) {
+      sign_entry.SignCategory.alphabet => SignCategory.alphabet,
+      sign_entry.SignCategory.numbers => SignCategory.numbers,
+      sign_entry.SignCategory.greetings => SignCategory.greetings,
+      sign_entry.SignCategory.phrases => SignCategory.phrases,
+      sign_entry.SignCategory.emotions => SignCategory.emotions,
+      sign_entry.SignCategory.needs => SignCategory.needs,
+    };
+    return SignItem(
+      id: sign.id,
+      title: sign.gloss,
+      symbol: sign.symbol,
+      category: category,
+      description: sign.description,
+      fingerSteps: sign.fingerSteps,
+      palmOrientation: sign.palmOrientation,
+      tips: sign.tips,
+      funFact: sign.funFact,
+      difficulty:
+          sign.difficulty >= 3
+              ? 'Advanced'
+              : sign.difficulty == 2
+              ? 'Intermediate'
+              : 'Beginner',
+    );
+  }
+
   Widget _buildCameraHeroBanner(BuildContext context, SignItem sign) {
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [AppColors.primaryDark, AppColors.primary, AppColors.secondaryDark],
+          colors: [
+            AppColors.primaryDark,
+            AppColors.primary,
+            AppColors.secondaryDark,
+          ],
         ),
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
@@ -204,10 +400,11 @@ class HomeScreen extends StatelessWidget {
             Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => CameraTestScreen(
-                  initialSign: sign,
-                  progressController: progressController,
-                ),
+                builder:
+                    (_) => CameraTestScreen(
+                      initialSign: sign,
+                      progressController: progressController,
+                    ),
               ),
             );
           },
@@ -220,7 +417,10 @@ class HomeScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(10),
@@ -258,7 +458,10 @@ class HomeScreen extends StatelessWidget {
                       Row(
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
                             decoration: BoxDecoration(
                               color: Colors.white,
                               borderRadius: BorderRadius.circular(14),
@@ -266,7 +469,11 @@ class HomeScreen extends StatelessWidget {
                             child: const Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.videocam_rounded, color: AppColors.primaryDark, size: 18),
+                                Icon(
+                                  Icons.videocam_rounded,
+                                  color: AppColors.primaryDark,
+                                  size: 18,
+                                ),
                                 SizedBox(width: 6),
                                 Text(
                                   'Launch Camera',
@@ -292,7 +499,11 @@ class HomeScreen extends StatelessWidget {
                     color: Colors.white.withValues(alpha: 0.15),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 36),
+                  child: const Icon(
+                    Icons.camera_alt_rounded,
+                    color: Colors.white,
+                    size: 36,
+                  ),
                 ),
               ],
             ),
@@ -302,8 +513,9 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildDailySignCard(BuildContext context, SignItem sign) {
+  Widget _buildDailySignCard(BuildContext context, sign_entry.SignEntry sign) {
     final isMastered = progressController.masteredSigns.contains(sign.id);
+    final legacySign = _toSignItem(sign);
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -327,7 +539,11 @@ class HomeScreen extends StatelessWidget {
             children: [
               const Row(
                 children: [
-                  Icon(Icons.auto_awesome_rounded, color: AppColors.accentDark, size: 18),
+                  Icon(
+                    Icons.auto_awesome_rounded,
+                    color: AppColors.accentDark,
+                    size: 18,
+                  ),
                   SizedBox(width: 6),
                   Text(
                     'SIGN OF THE DAY',
@@ -342,7 +558,10 @@ class HomeScreen extends StatelessWidget {
               ),
               if (isMastered)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.successContainer,
                     borderRadius: BorderRadius.circular(8),
@@ -367,7 +586,9 @@ class HomeScreen extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: AppColors.primaryContainer,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                  border: Border.all(
+                    color: AppColors.primary.withValues(alpha: 0.3),
+                  ),
                 ),
                 child: Center(
                   child: Text(
@@ -386,7 +607,7 @@ class HomeScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      sign.title,
+                      sign.gloss,
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
@@ -409,6 +630,11 @@ class HomeScreen extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ProvenanceBadge(provenance: sign.provenance, compact: true),
+          ),
           const SizedBox(height: 16),
           Row(
             children: [
@@ -417,17 +643,19 @@ class HomeScreen extends StatelessWidget {
                   onPressed: () {
                     SignDetailSheet.show(
                       context,
-                      sign: sign,
+                      sign: legacySign,
                       isMastered: isMastered,
-                      onToggleMastered: () => progressController.markSignMastered(sign.id),
+                      onToggleMastered:
+                          () => progressController.markSignMastered(sign.id),
                       onTestInCamera: () {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => CameraTestScreen(
-                              initialSign: sign,
-                              progressController: progressController,
-                            ),
+                            builder:
+                                (_) => CameraTestScreen(
+                                  initialSign: legacySign,
+                                  progressController: progressController,
+                                ),
                           ),
                         );
                       },
@@ -435,7 +663,9 @@ class HomeScreen extends StatelessWidget {
                   },
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                   child: const Text('Learn Details'),
                 ),
@@ -447,10 +677,11 @@ class HomeScreen extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => CameraTestScreen(
-                          initialSign: sign,
-                          progressController: progressController,
-                        ),
+                        builder:
+                            (_) => CameraTestScreen(
+                              initialSign: legacySign,
+                              progressController: progressController,
+                            ),
                       ),
                     );
                   },
@@ -460,7 +691,9 @@ class HomeScreen extends StatelessWidget {
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                 ),
               ),
@@ -471,7 +704,14 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildContinueLessonCard(BuildContext context, LessonModule module) {
+  Widget _buildContinueUnitCard(
+    BuildContext context,
+    Unit unit,
+    SignPack pack,
+  ) {
+    final color = unitColorForToken(unit.themeToken);
+    final icon = unitIconForToken(unit.themeToken);
+
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -487,10 +727,13 @@ class HomeScreen extends StatelessWidget {
             Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => LessonDetailScreen(
-                  module: module,
-                  progressController: progressController,
-                ),
+                builder:
+                    (_) => UnitDetailScreen(
+                      unit: unit,
+                      pack: pack,
+                      progressController: progressController,
+                      packRepository: _packRepository,
+                    ),
               ),
             );
           },
@@ -502,10 +745,10 @@ class HomeScreen extends StatelessWidget {
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: module.themeColor.withValues(alpha: 0.12),
+                    color: color.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  child: Icon(module.icon, color: module.themeColor, size: 28),
+                  child: Icon(icon, color: color, size: 28),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -513,7 +756,7 @@ class HomeScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        module.title,
+                        unit.title,
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
@@ -522,7 +765,7 @@ class HomeScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${module.signIds.length} signs · ${module.estimatedMinutes} min',
+                        '${unit.subtitle} · ${unit.lessons.length} lessons',
                         style: const TextStyle(
                           fontSize: 13,
                           color: AppColors.textSecondary,
@@ -532,13 +775,16 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
-                    color: module.themeColor,
+                    color: color,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Text(
-                    'Start',
+                    'Continue',
                     style: TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w700,
@@ -613,4 +859,3 @@ class HomeScreen extends StatelessWidget {
     );
   }
 }
-
