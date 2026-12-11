@@ -85,4 +85,18 @@ void main() {
     final pred5 = classifier.predictBest(fixtures.openPalm());
     expect(pred5?.signId, 'num_5');
   });
+
+  test('predictTopK fuses multi-sample custom references with built-in rules', () {
+    final top = classifier.predictTopK(
+      fixtures.letterL(),
+      customReferences: {
+        'custom_sign': [fixtures.closedFist(), fixtures.letterL()],
+      },
+      k: 3,
+      minScore: 0.65,
+    );
+    expect(top, isNotEmpty);
+    expect(top.any((p) => p.signId == 'custom_sign'), isTrue);
+    expect(top.any((p) => p.signId == 'sign_l'), isTrue);
+  });
 }

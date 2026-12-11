@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../hand_tracker.dart';
 import 'match_result.dart';
+import 'pose_matcher.dart';
 
 /// Top predicted sign from [AslHandshapeClassifier.predictBest].
 class HandshapePrediction {
@@ -47,11 +48,14 @@ class AslHandshapeClassifier {
     'sign_i',
     'sign_k',
     'sign_l',
+    'sign_m',
+    'sign_n',
     'sign_o',
     'sign_p',
     'sign_q',
     'sign_r',
     'sign_s',
+    'sign_t',
     'sign_u',
     'sign_v',
     'sign_w',
@@ -89,11 +93,14 @@ class AslHandshapeClassifier {
     'sign_i',
     'sign_k',
     'sign_l',
+    'sign_m',
+    'sign_n',
     'sign_o',
     'sign_p',
     'sign_q',
     'sign_r',
     'sign_s',
+    'sign_t',
     'sign_u',
     'sign_v',
     'sign_w',
@@ -108,6 +115,73 @@ class AslHandshapeClassifier {
   bool supportsSign(String signId) =>
       _supportedSlugs.contains(_normalizeSlug(signId));
 
+  /// Returns the top [k] candidate predictions sorted by descending score,
+  /// fusing built-in 3D geometric rules with any user-recorded multi-sample
+  /// [customReferences] (taking the best score per sign across all samples).
+  List<HandshapePrediction> predictTopK(
+    List<Landmark3D> worldLandmarks, {
+    List<Landmark2D>? imageLandmarks,
+    Iterable<String> candidateIds = autoDetectCandidates,
+    Map<String, List<List<Landmark3D>>>? customReferences,
+    PoseMatcher poseMatcher = const PoseMatcher(),
+    int k = 3,
+    double minScore = 0.65,
+  }) {
+    if (worldLandmarks.length != 21 || k <= 0) return const [];
+
+    final allIds = <String>{...candidateIds};
+    if (customReferences != null) {
+      allIds.addAll(customReferences.keys);
+    }
+
+    final scored = <({String id, double score})>[];
+    for (final id in allIds) {
+      var best = -1.0;
+
+      final builtIn = evaluate(
+        id,
+        worldLandmarks,
+        imageLandmarks: imageLandmarks,
+      );
+      if (builtIn != null && builtIn.score > best) {
+        best = builtIn.score;
+      }
+
+      final refs = customReferences?[id];
+      if (refs != null && refs.isNotEmpty) {
+        try {
+          final customMatch = poseMatcher.matchBest(worldLandmarks, refs);
+          if (customMatch.score > best) {
+            best = customMatch.score;
+          }
+        } on ArgumentError {
+          // Skip malformed reference pose.
+        }
+      }
+
+      if (best >= minScore) {
+        scored.add((id: id, score: best));
+      }
+    }
+
+    if (scored.isEmpty) return const [];
+    scored.sort((a, b) => b.score.compareTo(a.score));
+
+    final out = <HandshapePrediction>[];
+    final count = math.min(k, scored.length);
+    for (var i = 0; i < count; i++) {
+      final nextScore = i + 1 < scored.length ? scored[i + 1].score : 0.0;
+      out.add(
+        HandshapePrediction(
+          signId: scored[i].id,
+          score: scored[i].score,
+          margin: math.max(0.0, scored[i].score - nextScore),
+        ),
+      );
+    }
+    return out;
+  }
+
   /// Automatically identifies the closest matching static ASL sign for
   /// [worldLandmarks] without requiring a pre-selected target sign.
   ///
@@ -116,41 +190,20 @@ class AslHandshapeClassifier {
     List<Landmark3D> worldLandmarks, {
     List<Landmark2D>? imageLandmarks,
     Iterable<String> candidateIds = autoDetectCandidates,
+    Map<String, List<List<Landmark3D>>>? customReferences,
+    PoseMatcher poseMatcher = const PoseMatcher(),
     double minScore = 0.78,
   }) {
-    if (worldLandmarks.length != 21) return null;
-
-    String? bestId;
-    var bestScore = -1.0;
-    var secondScore = 0.0;
-
-    for (final id in candidateIds) {
-      final result = evaluate(
-        id,
-        worldLandmarks,
-        imageLandmarks: imageLandmarks,
-      );
-      if (result == null) continue;
-      if (result.score > bestScore) {
-        if (bestScore >= 0) {
-          secondScore = bestScore;
-        }
-        bestScore = result.score;
-        bestId = id;
-      } else if (result.score > secondScore) {
-        secondScore = result.score;
-      }
-    }
-
-    if (bestId == null || bestScore < minScore) {
-      return null;
-    }
-
-    return HandshapePrediction(
-      signId: bestId,
-      score: bestScore,
-      margin: math.max(0.0, bestScore - secondScore),
+    final top = predictTopK(
+      worldLandmarks,
+      imageLandmarks: imageLandmarks,
+      candidateIds: candidateIds,
+      customReferences: customReferences,
+      poseMatcher: poseMatcher,
+      k: 2,
+      minScore: minScore,
     );
+    return top.isEmpty ? null : top.first;
   }
 
   /// Evaluates [worldLandmarks] (21 MediaPipe 3D points) against the expected
@@ -451,6 +504,57 @@ class AslHandshapeClassifier {
             FingerGroup.pinky: 'Curl your pinky finger down.',
           },
         );
+      case 'sign_m':
+        // Three fingers (index, middle, ring) folded over tucked thumb near ring/pinky.
+        final thumbUnderThree = _scoreClose(f.thumbToRingPip, maxGood: 0.42);
+        return _scoreSign(
+          thumbScore: math.min(_scoreTuckedThumb(f), thumbUnderThree),
+          indexScore: _scoreCurled(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb under your index, middle, and ring fingers.',
+            FingerGroup.index: 'Fold your index finger over your thumb.',
+            FingerGroup.middle: 'Fold your middle finger over your thumb.',
+            FingerGroup.ring: 'Fold your ring finger over your thumb.',
+            FingerGroup.pinky: 'Curl your pinky finger tightly.',
+          },
+        );
+      case 'sign_n':
+        // Two fingers (index, middle) folded over tucked thumb between middle & ring.
+        final thumbUnderTwo = _scoreClose(f.thumbToMiddlePip, maxGood: 0.40);
+        return _scoreSign(
+          thumbScore: math.min(_scoreTuckedThumb(f), thumbUnderTwo),
+          indexScore: _scoreCurled(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb under your index and middle fingers.',
+            FingerGroup.index: 'Fold your index finger over your thumb.',
+            FingerGroup.middle: 'Fold your middle finger over your thumb.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
+      case 'sign_t':
+        // One finger (index) folded over tucked thumb peeking between index & middle.
+        final thumbUnderOne = _scoreClose(f.thumbToIndexPip, maxGood: 0.42);
+        return _scoreSign(
+          thumbScore: math.min(_scoreTuckedThumb(f), thumbUnderOne),
+          indexScore: _scoreCurled(f.indexExt),
+          middleScore: _scoreCurled(f.middleExt),
+          ringScore: _scoreCurled(f.ringExt),
+          pinkyScore: _scoreCurled(f.pinkyExt),
+          hints: {
+            FingerGroup.thumb: 'Tuck your thumb between your index and middle fingers.',
+            FingerGroup.index: 'Fold your index finger over your thumb.',
+            FingerGroup.middle: 'Curl your middle finger down.',
+            FingerGroup.ring: 'Curl your ring finger down.',
+            FingerGroup.pinky: 'Curl your pinky finger down.',
+          },
+        );
       case 'sign_l':
         return _scoreSign(
           thumbScore: _scoreThumbExtendedOut(f),
@@ -703,6 +807,7 @@ class _HandFeatures {
     required this.thumbToIndexPip,
     required this.thumbToMiddlePip,
     required this.thumbToMiddleTip,
+    required this.thumbToRingPip,
     required this.thumbToPinkyMcp,
     required this.indexMiddleSpread,
     required this.isIndexSideways,
@@ -718,6 +823,7 @@ class _HandFeatures {
   final double thumbToIndexPip;
   final double thumbToMiddlePip;
   final double thumbToMiddleTip;
+  final double thumbToRingPip;
   final double thumbToPinkyMcp;
   final double indexMiddleSpread;
   final bool isIndexSideways;
@@ -752,6 +858,7 @@ class _HandFeatures {
       thumbToIndexPip: _dist(pts[4], pts[6]) / scale,
       thumbToMiddlePip: _dist(pts[4], pts[10]) / scale,
       thumbToMiddleTip: _dist(pts[4], pts[12]) / scale,
+      thumbToRingPip: _dist(pts[4], pts[14]) / scale,
       thumbToPinkyMcp: _dist(pts[4], pts[17]) / scale,
       indexMiddleSpread: _dist(pts[8], pts[12]) / scale,
       isIndexSideways: sideways,

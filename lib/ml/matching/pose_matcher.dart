@@ -23,6 +23,26 @@ class PoseMatcher {
     return match(observed, reference);
   }
 
+  /// Evaluates [observed] against multiple reference [references] for the same
+  /// sign and returns the highest-scoring [MatchResult] (best-of-N template
+  /// matching across recorded angles/variations).
+  MatchResult matchBest(
+    List<Landmark3D> observed,
+    List<List<Landmark3D>> references,
+  ) {
+    if (references.isEmpty) {
+      throw ArgumentError.value(references, 'references', 'Must not be empty.');
+    }
+    MatchResult? best;
+    for (final ref in references) {
+      final candidate = match(observed, ref);
+      if (best == null || candidate.score > best.score) {
+        best = candidate;
+      }
+    }
+    return best!;
+  }
+
   static List<Landmark3D> medianPose(List<List<Landmark3D>> frames) {
     return _computeMedianPose(frames);
   }

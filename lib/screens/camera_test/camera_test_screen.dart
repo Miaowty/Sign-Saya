@@ -15,6 +15,7 @@ import '../../ml/hand_tracker.dart';
 import '../../ml/mediapipe/hand_landmark_painter.dart';
 import '../../ml/mediapipe/platform_hand_tracker.dart';
 import '../../ml/matching/asl_handshape_classifier.dart';
+import '../../ml/matching/landmark_smoother.dart';
 import '../../ml/matching/match_result.dart';
 import '../../ml/matching/pose_matcher.dart';
 
@@ -51,11 +52,13 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   late ReferencePoseRepository _poseRepository;
   final AslHandshapeClassifier _handshapeClassifier =
       const AslHandshapeClassifier();
+  final LandmarkSmoother _smoother = LandmarkSmoother(alpha: 0.45);
 
   bool _isCameraReady = false;
   bool _isTrackerStarting = false;
   bool _autoDetectMode = false;
   HandshapePrediction? _autoPrediction;
+  List<HandshapePrediction> _topPredictions = const [];
   SignItem? _detectedSign;
   String? _pendingPredictionId;
   int _pendingPredictionStreak = 0;
@@ -63,16 +66,23 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   List<List<Landmark2D>> _latestHandsLandmarks = const [];
   int _latestFrameWidth = 0;
   int _latestFrameHeight = 0;
-  ReferencePose? _savedReferencePose;
+  Map<String, List<List<Landmark3D>>> _allSavedPoses = const {};
   bool _isRecordingReference = false;
   final List<List<Landmark3D>> _calibrationFrames = [];
   static const int _calibrationTargetFrames = 15;
+  static const int _maxSamplesPerSign = 5;
   bool _passedAwarded = false;
   bool _selfCheckAwarded = false;
   StreamSubscription<HandFrame>? _frameSubscription;
 
-  List<Landmark3D>? get _activeReferencePose =>
-      widget.referencePose ?? _savedReferencePose?.landmarks;
+  List<List<Landmark3D>> get _activeReferencePoses {
+    if (widget.referencePose != null) {
+      return [widget.referencePose!];
+    }
+    return _allSavedPoses[_selectedSign.id] ?? const [];
+  }
+
+  int get _savedSampleCount => _allSavedPoses[_selectedSign.id]?.length ?? 0;
 
   bool get _isTrackerReady =>
       _handTracker.availability == HandTrackingAvailability.ready;
@@ -82,7 +92,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
 
   bool get _isLiveMode =>
       _isTrackerReady &&
-      (_activeReferencePose != null || _hasBuiltInClassifier);
+      (_activeReferencePoses.isNotEmpty || _hasBuiltInClassifier);
 
   Widget? get _trackerPreview => buildPlatformTrackerPreview(_handTracker);
 
@@ -105,20 +115,22 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
       _startTracking();
     }
     if (widget.referencePose == null) {
-      _loadSavedPose(_selectedSign.id);
+      _loadAllSavedPoses();
     }
   }
 
-  Future<void> _loadSavedPose(String signId) async {
+  Future<void> _loadAllSavedPoses() async {
     try {
-      final pose = await _poseRepository.loadPose(signId);
-      if (mounted && _selectedSign.id == signId) {
-        setState(() {
-          _savedReferencePose = pose;
-        });
-      }
+      final all = await _poseRepository.loadAllPoses();
+      if (!mounted) return;
+      setState(() {
+        _allSavedPoses = {
+          for (final entry in all.entries)
+            entry.key: entry.value.map((p) => p.landmarks).toList(),
+        };
+      });
     } catch (_) {
-      // Ignore storage errors cleanly; self-check remains available.
+      // Ignore storage errors cleanly; built-in rules and self-check remain available.
     }
   }
 
@@ -143,11 +155,11 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
       language: SignLanguage.asl,
       frames: frames,
     );
-    await _poseRepository.savePose(pose);
+    await _poseRepository.addPose(pose, maxSamples: _maxSamplesPerSign);
+    await _loadAllSavedPoses();
     if (!mounted) return;
     setState(() {
       _isRecordingReference = false;
-      _savedReferencePose = pose;
       _matchResult = null;
       _passedAwarded = false;
     });
@@ -176,9 +188,11 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   void _onFrame(HandFrame frame) {
     if (!mounted) return;
     if (frame.hands.isEmpty) {
-      if (_latestHandsLandmarks.isNotEmpty) {
+      _smoother.reset();
+      if (_latestHandsLandmarks.isNotEmpty || _topPredictions.isNotEmpty) {
         setState(() {
           _latestHandsLandmarks = const [];
+          _topPredictions = const [];
         });
       }
       return;
@@ -188,12 +202,18 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
         .map((h) => h.imageLandmarks)
         .toList(growable: false);
     final hand = frame.hands.first;
+    final smoothedWorld = _smoother.smooth(hand.worldLandmarks);
 
     if (_autoDetectMode) {
-      final pred = _handshapeClassifier.predictBest(
-        hand.worldLandmarks,
+      final top = _handshapeClassifier.predictTopK(
+        smoothedWorld,
         imageLandmarks: hand.imageLandmarks,
+        customReferences: _allSavedPoses,
+        poseMatcher: _poseMatcher,
+        k: 3,
+        minScore: 0.65,
       );
+      final pred = (top.isNotEmpty && top.first.score >= 0.78) ? top.first : null;
       if (pred == null) {
         _pendingPredictionId = null;
         _pendingPredictionStreak = 0;
@@ -201,6 +221,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
           _latestHandsLandmarks = allImageLandmarks;
           _latestFrameWidth = frame.imageWidth;
           _latestFrameHeight = frame.imageHeight;
+          _topPredictions = top;
           _autoPrediction = null;
           _detectedSign = null;
         });
@@ -229,6 +250,7 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
         _latestHandsLandmarks = allImageLandmarks;
         _latestFrameWidth = frame.imageWidth;
         _latestFrameHeight = frame.imageHeight;
+        _topPredictions = top;
         if (confirmed) {
           _autoPrediction = pred;
           _detectedSign = matchedSign;
@@ -251,23 +273,27 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
       return;
     }
 
-    final reference = _activeReferencePose;
+    final references = _activeReferencePoses;
     MatchResult? result;
-    if (reference != null) {
+    if (references.isNotEmpty) {
       try {
-        result = _poseMatcher.compare(
-          hand.worldLandmarks,
-          reference,
+        result = _poseMatcher.matchBest(
+          widget.referencePose != null ? hand.worldLandmarks : smoothedWorld,
+          references,
         );
       } on ArgumentError {
         return;
       }
-    } else if (_hasBuiltInClassifier) {
-      result = _handshapeClassifier.evaluate(
+    }
+    if (widget.referencePose == null && _hasBuiltInClassifier) {
+      final builtIn = _handshapeClassifier.evaluate(
         _selectedSign.id,
-        hand.worldLandmarks,
+        smoothedWorld,
         imageLandmarks: hand.imageLandmarks,
       );
+      if (builtIn != null && (result == null || builtIn.score > result.score)) {
+        result = builtIn;
+      }
     }
 
     if (result == null) {
@@ -309,27 +335,27 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
   }
 
   void _selectSign(SignItem sign) {
+    _smoother.reset();
     setState(() {
       _autoDetectMode = false;
       _autoPrediction = null;
+      _topPredictions = const [];
       _detectedSign = null;
       _selectedSign = sign;
       _matchResult = null;
-      _savedReferencePose = null;
       _isRecordingReference = false;
       _calibrationFrames.clear();
       _passedAwarded = false;
       _selfCheckAwarded = false;
     });
-    if (widget.referencePose == null) {
-      _loadSavedPose(sign.id);
-    }
   }
 
   void _enableAutoDetect() {
+    _smoother.reset();
     setState(() {
       _autoDetectMode = true;
       _autoPrediction = null;
+      _topPredictions = const [];
       _detectedSign = null;
       _pendingPredictionId = null;
       _pendingPredictionStreak = 0;
@@ -673,10 +699,44 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
             ),
           ),
         ],
+        if (_topPredictions.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final candidate in _topPredictions)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color:
+                        candidate.signId == pred?.signId
+                            ? AppColors.primaryContainer
+                            : AppColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '${_symbolForSignId(candidate.signId)} ${(candidate.score * 100).round()}%',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color:
+                          candidate.signId == pred?.signId
+                              ? AppColors.primaryDark
+                              : AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
-        const Text(
-          'Recognizes 24 static ASL signs: A, B, C, D, E, F, G, H, I, K, L, O, P, Q, R, S, U, V, W, X, Y, 3, 5, ILY.',
-          style: TextStyle(
+        Text(
+          '27 built-in ASL signs (A–Y minus J, 3, 5, ILY) + ${_allSavedPoses.values.fold<int>(0, (sum, list) => sum + list.length)} personal samples.',
+          style: const TextStyle(
             fontSize: 12,
             color: AppColors.textSecondary,
             fontWeight: FontWeight.w500,
@@ -925,33 +985,42 @@ class _CameraTestScreenState extends State<CameraTestScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_savedReferencePose != null && _hasBuiltInClassifier)
+              if (_savedSampleCount > 0)
                 TextButton(
                   onPressed: () async {
                     await _poseRepository.deletePose(_selectedSign.id);
+                    await _loadAllSavedPoses();
                     if (!mounted) return;
                     setState(() {
-                      _savedReferencePose = null;
                       _matchResult = null;
                       _passedAwarded = false;
                     });
                   },
-                  child: const Text('Use built-in'),
+                  child: const Text('Clear'),
                 ),
               TextButton.icon(
                 onPressed:
                     _isRecordingReference ? null : _startRecordingReference,
-                icon: const Icon(Icons.refresh_rounded, size: 16),
+                icon: const Icon(Icons.add_circle_outline_rounded, size: 16),
                 label: Text(
                   _isRecordingReference
                       ? '${_calibrationFrames.length}/$_calibrationTargetFrames'
-                      : 'Record',
+                      : (_savedSampleCount > 0
+                          ? '+ Sample ($_savedSampleCount/$_maxSamplesPerSign)'
+                          : '+ Sample'),
                 ),
               ),
             ],
           ),
       ],
     );
+  }
+
+  String _symbolForSignId(String signId) {
+    for (final s in SignsDataset.allSigns) {
+      if (s.id == signId) return s.symbol;
+    }
+    return signId;
   }
 
   Widget _buildPreviewPlaceholder() {
